@@ -1,0 +1,17 @@
+# made from the player's copy of the game: never commit
+gen*/
+build*/
+SD/
+*.exe
+*.dll
+*.cia
+*.3dsx
+*.elf
+*.SDT
+*.sdt
+*.dat
+*.TGQ
+*.bin
+log.txt
+frames.bin
+__pycache__/

@@ -1,0 +1,8 @@
+# helpers of build.py, fetched by itself into build3ds/py
+capstone==5.0.9
+pefile==2024.8.26
+numpy>=2.1
+pillow>=11.0
+# only when there is no gcc / no ffmpeg on the PC
+ziglang==0.13.0
+imageio-ffmpeg>=0.5.1
