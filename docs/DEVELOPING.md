@@ -12,8 +12,21 @@ gen3ds_d/*.c              never committed
 populous.elf -> .3dsx (Homebrew Launcher), .cia (HOME menu)
 ```
 
-`build.py` does all of it in seven steps and is the best place to start reading. It needs no make and no bash.
-`port3ds/Makefile.d3d` and `port3ds/regen_d3d.sh` hold the lists of files, flags and hooks (`build.py` reads them from there) and can be used on their own.
+## Building without the window
+
+You need Windows, Python 3.9 or newer and devkitPro with 3DS Development.
+
+```
+python build.py                          finds the GOG or Steam copy by itself
+python build.py "D:\Games\Populous 3"    or give its folder
+python build.py --card E:\               copies the result to the SD card too
+```
+
+The result goes to `SD/`. `build.py` reads the lists of files, flags and hooks from `port3ds/Makefile.d3d` and `port3ds/regen_d3d.sh`, and those two can also be used on their own.
+
+`Populous3DS.exe` is a window around `build.py` with the sources packed inside. `python tool/make.py` makes it with the C# compiler that comes with Windows. It keeps its working files and `log.txt` in `%LOCALAPPDATA%\Populous3DS`.
+
+## Where things are
 
 | File | What |
 |---|---|
@@ -23,16 +36,17 @@ populous.elf -> .3dsx (Homebrew Launcher), .cia (HOME menu)
 | `port3ds/sound3ds.c`, `muspack.c`, `fxpack.c` | sound; effects and music are packed on the PC |
 | `port3ds/movie3ds.c`, `runtime/tgq.c` | the films |
 | `port3ds/plat3ds.c` | start, buttons, frame pacing, test scripts, the end |
-| `port3ds/cia/` | icon, banner, jingle, package. |
+| `port3ds/cia/` | icon, banner, jingle, package |
+| `tool/` | the window for players |
 | `re/export*/functions.tsv` | where the functions of the game begin (addresses only) |
 
 ## Things worth knowing
 
 - Addresses in our sources are those of `popTB.exe`; `translate.py` turns `DA(x)` and others into those of `D3DPopTB.exe` with a map made by `exemap.py`.
 - `POPTB_NATIVE=addr=name,...` replaces a function of the game by C of our own, `POPTB_AT` puts a hook in the middle of one.
-- An emulator is no proof of speed. It knows no caches, no slow SD card and no other programs on the second core. On a console every file opened costs about 90 ms, no more than 15 may be open at once, and each cache flush is a request to another process.
+- Don't trust an emulator for speed: it doesn't model caches, the slow SD card or the other programs on the second core. On a console every file opened costs about 90 ms, no more than 15 may be open at once, and each cache flush is a request to another process.
 - `MaxCpu` in `cia/populous.rsf` must stay `0xD9`. With 0 the second core is given out in slices of 25 ms and the picture takes 2.5 times as long.
-- The three-dimensional picture moves each point by its distance, taken from the game's own depth lists. The `z` of a vertex is only its place in the drawing order.
+- 3D moves each point by its distance, taken from the game's own depth lists. The `z` of a vertex is only its place in the drawing order.
 
 ## Testing
 
