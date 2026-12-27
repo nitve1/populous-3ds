@@ -1,6 +1,24 @@
 <p align="center"><b>English</b> · <a href="README.pl.md">Polski</a></p>
 
-# Populous: The Beginning on the Nintendo 3DS
+<h1 align="center">Populous: The Beginning on the Nintendo 3DS</h1>
+
+<p align="center">
+  <a href="#how-to-get-it-running">How to get it running</a> ·
+  <a href="#what-to-expect">What to expect</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="#problems">Problems</a> ·
+  <a href="#how-it-works">How it works</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/version-0.2-4c7a5e" alt="version: 0.2">
+  <img src="https://img.shields.io/badge/runs%20on-Old%20%2B%20New%203DS-4a7f96" alt="runs on: Old + New 3DS">
+  <img src="https://img.shields.io/badge/code-MIT-6b7280" alt="code: MIT">
+</p>
+
+<p align="center">
+  <img src="docs/img/header.webp" width="100%" alt="Populous: The Beginning on a Nintendo 3DS">
+</p>
 
 Populous: The Beginning from 1998, running on the original 3DS and the New 3DS. The whole campaign is playable, with the map and spells on the touch screen. It runs directly on the console, with no emulator in between.
 
@@ -98,10 +116,10 @@ The program translates `D3DPopTB.exe` from x86 machine code to C and compiles th
 
 This port is based on [OpenPopTB-MacOS](https://github.com/iagodemacedo/OpenPopTB-MacOS) by iagodemacedo and contributors. The recompiler and the Windows layer come from there.
 
-It also relies on [devkitPro](https://devkitpro.org), libctru, citro3d, [Luma3DS](https://github.com/LumaTeam/Luma3DS), [Azahar](https://github.com/azahar-emu/azahar), [makerom](https://github.com/3DSGuy/Project_CTR) and [bannertool](https://github.com/carstene1ns/3ds-bannertool). The console photos on the controls page are from Wikimedia Commons (3DS by Evan-Amos, public domain; New 3DS, CC0).
+It also relies on [devkitPro](https://devkitpro.org), libctru, citro3d, [Luma3DS](https://github.com/LumaTeam/Luma3DS), [Azahar](https://github.com/azahar-emu/azahar), [makerom](https://github.com/3DSGuy/Project_CTR) and [bannertool](https://github.com/carstene1ns/3ds-bannertool). The console photos on the controls page and at the top of this page are from Wikimedia Commons (3DS by Evan-Amos, public domain; New 3DS, CC0).
 
 ## Legal
 
-Populous: The Beginning is © 1998 Electronic Arts / Bullfrog Productions. This is a fan project and has nothing to do with EA, Bullfrog, GOG, Valve or Nintendo. This repository contains no game code or data, only screenshots. The files you make do contain the game, so please don't share them.
+Populous: The Beginning is © 1998 Electronic Arts / Bullfrog Productions. This is a fan project and has nothing to do with EA, Bullfrog, GOG, Valve or Nintendo. This repository contains no game code or data, only screenshots and the artwork in the picture at the top. The files you make do contain the game, so please don't share them.
 
 The code here is under the [MIT license](LICENSE), which doesn't cover the game or anything made from it.
