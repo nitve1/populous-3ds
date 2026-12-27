@@ -16,17 +16,17 @@ Musisz mieć tę grę na PC. Może być z [GOG-a](https://www.gog.com/en/game/po
 
 Potrzebny jest 3DS z custom firmware. Jeśli jeszcze go nie masz, zacznij od poradnika [3ds.hacks.guide](https://3ds.hacks.guide/). Przy okazji zainstalujesz FBI, które przyda się w punkcie 5.
 
-<img src="docs/img/tool-pl.png" width="380" align="right" alt="Okno programu Populous3DS.exe">
-
 1. Zainstaluj Populousa z GOG-a albo Steama.
 2. Wyłącz konsolę i włóż jej kartę SD do komputera. Musi być na niej około 600 MB wolnego miejsca.
 3. Pobierz **[Populous3DS.exe](https://github.com/nitve1/populous-3ds/releases/latest/download/Populous3DS.exe)** i go otwórz. Windows może ostrzec przed nieznanym wydawcą, bo plik nie jest podpisany. Kliknij *Więcej informacji*, a potem *Uruchom mimo to*.
 4. Kliknij **Utwórz** i poczekaj, aż program skończy.
 5. Włóż kartę z powrotem do konsoli i uruchom FBI. Wejdź w SD, potem w `cias`, wybierz `populous.cia` i *Install CIA*.
 
-Gra czeka w menu HOME, zapakowana jak prezent.
+<p align="center">
+  <img src="docs/img/tool-pl.png" width="420" alt="Okno programu Populous3DS.exe">
+</p>
 
-<br clear="right">
+Gra czeka w menu HOME, zapakowana jak prezent.
 
 Za pierwszym razem pewnie wyskoczy jeszcze instalator [devkitPro](https://devkitpro.org), czyli darmowych narzędzi do robienia programów na 3DS-a. Klikaj *Next* do samego końca i niczego nie zmieniaj. Pobiera się tego sporo. Potem samo przygotowanie gry trwa kilka minut.
 
