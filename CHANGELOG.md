@@ -38,6 +38,7 @@ What made the difference:
 - Missing music in missions started after the demo had played. This bug is in the original game.
 - Loading a save from the bottom screen during a mission.
 - Visible stripes in the sky.
+- Populous3DS.exe could stop with a certificate error while downloading its tools.
 
 ### How it was tested
 

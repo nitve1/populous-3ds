@@ -165,7 +165,12 @@ def tool(name):
     p = f'{B}/tools/{name}'
     if os.path.exists(p): return p
     url, want = TOOLS[name]; print(t('  downloading', '  pobieranie'), url, flush=True); os.makedirs(f'{B}/tools', exist_ok=True)
-    data = urllib.request.urlopen(url, timeout=60).read()
+    try: data = urllib.request.urlopen(url, timeout=60).read()
+    except OSError as e:                                              # Python stumbles over an expired certificate left in Windows' own list (GitHub, December 2026); Windows' curl checks the connection too and does not
+        curl = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'curl.exe')
+        r = subprocess.run([curl, '-fsSL', '--max-time', '300', url], stdout=subprocess.PIPE) if os.path.exists(curl) else None
+        if not r or r.returncode: stop(f'{url}\ncould not be downloaded: {e}\nCheck your internet connection and try again.', f'Nie udało się pobrać pliku\n{url}\n{e}\nSprawdź połączenie z internetem i spróbuj ponownie.')
+        data = r.stdout
     if hashlib.sha256(data).hexdigest() != want: stop(f'{url}\nfailed verification and was not used.', f'{url}\nPlik nie przeszedł weryfikacji i nie został użyty.')
     z = zipfile.ZipFile(io.BytesIO(data)); n = next(i for i in z.namelist() if i.endswith(name)); open(p, 'wb').write(z.read(n)); return p
 
