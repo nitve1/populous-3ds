@@ -33,7 +33,7 @@ static uint32_t load_exe(const char *path) {
     const uint8_t *opt = hd + pe + 24, *sec = opt + optsz;
     if (le32(opt + 28) != 0x400000 || !le32(opt + 136)) rt_fatal("unexpected image base");
     uint32_t rel = le32(opt + 136), relend = rel + le32(opt + 140);
-    mem_init_image(le32(opt + 56));
+    mem_init_image(le32(opt + 56)); { int lean_reserve(void); lean_reserve(); }
     memcpy(PTR(GUEST_IMAGE_BASE), hd, le32(opt + 60) < sizeof hd ? le32(opt + 60) : sizeof hd);
     for (int i = 0; i < nsec; i++, sec += 40) {
         uint32_t vsz = le32(sec + 8), va = le32(sec + 12), raw = le32(sec + 16), off = le32(sec + 20);

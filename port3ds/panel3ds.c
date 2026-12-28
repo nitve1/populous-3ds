@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "panel3ds.h"
+#include "power3ds.h"
+#include <time.h>
 
 // ---------------- the game's memory (addresses of the original exe) ----------------
 extern int show_fps;
@@ -33,6 +35,23 @@ static void touched(int x, int y, int w, int h) {
 }
 // file: "PSFB", count, then {u16 w, u16 h, u32 offset}; rows: 0 ends the row, n > 0 pixels follow, n < 0 skips
 static uint8_t *units; static uint32_t units_n;      // HSPR0-0.DAT whole: read piece by piece from the card it held the game up for 0.1 s and more per picture
+// The same for the signs of hfx0-0.dat, up to 64 pixels: 0.3 of its 1.1 MB. The first message of a fight wanted a few of them, 0.6 to 0.7 s on an ordinary 3DS
+static int mission; static uint8_t *signs; static uint32_t *sign_at, signs_n;
+static void signs_load(void) {
+    uint32_t n = files[F_UI].n, size = files[F_UI].size, sum = 0; uint8_t *all = malloc(size); sign_at = calloc(n, 4);
+    for (int pass = 0; all && sign_at && pass < 2; pass++) {
+        if (!pass && (fseek(files[F_UI].f, 0, SEEK_SET) || fread(all, 1, size, files[F_UI].f) != size)) break;
+        if (pass && !(signs = malloc(sum + 1))) break; uint32_t at = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            const uint8_t *e = files[F_UI].head + i * 8; uint32_t off = e[4] | e[5] << 8 | e[6] << 16 | (uint32_t)e[7] << 24, w = e[0] | (uint32_t)e[1] << 8, h = e[2] | (uint32_t)e[3] << 8, p = off;
+            if (!w || !h || w > 64 || h > 64 || off >= size) continue;
+            for (uint32_t y = 0; y < h && p < size; y++) while (p < size) { int c = (int8_t)all[p++]; if (!c) break; if (c > 0) p += (uint32_t)c; }
+            if (p > size) p = size; if (pass) { memcpy(signs + at, all + off, p - off); sign_at[i] = at + 1; } at += p - off;
+        }
+        sum = at; if (pass) signs_n = sum;
+    }
+    free(all);
+}
 static const Spr *spr(int f, int i) {
     static const Spr none; 
     if (!files[f].f || i < 0 || (uint32_t)i >= files[f].n) return &none;
@@ -47,6 +66,13 @@ static const Spr *spr(int f, int i) {
     if (off + most > files[f].size) most = files[f].size - off;
     uint8_t *raw = malloc(most); s->d = calloc((size_t)w, (size_t)h);   // unpacked; 0 = transparent
     int have = f == F_UNIT && units && off + most <= units_n; if (have && raw) memcpy(raw, units + off, most);
+    if (f == F_UI && raw && signs && sign_at[i]) { uint32_t a = sign_at[i] - 1, k = signs_n - a; if (k > most) k = most; memset(raw, 0, most); memcpy(raw, signs + a, k); have = 1; }
+#ifndef PANEL_PC
+    if (!have && mission && f == F_UI) { static int said; if (said++ < 40) fprintf(stderr, "[panel] from the card: %d of %d, %d x %d\n", i, f, w, h); }
+#ifdef SLOWTEST
+    if (!have && mission && f == F_UI) { void slow_card(void); slow_card(); }
+#endif
+#endif
     if (raw && s->d && (have || (!fseek(files[f].f, (long)off, SEEK_SET) && fread(raw, 1, most, files[f].f) == most))) {
         uint32_t p = 0; s->w = (uint16_t)w; s->h = (uint16_t)h;
         for (int y = 0; y < h; y++) for (int x = 0; p < most; ) {
@@ -154,10 +180,10 @@ static void ground(int x, int y, int w, int h) { fill(x, y, w, h, 700); dark(x, 
 // ---------------- what is on the screen ----------------
 enum { TAB_BUILD, TAB_SPELLS, TAB_PEOPLE, TAB_ORDERS, NTAB, TAB_HELP = NTAB };
 // The encyclopaedia: its chapters are here, with the D-pad one goes from link to link (plat3ds.c)
-static const struct { const char *name; int page; } helps[9] = {{"THE SCREEN", 63}, {"THE WORLD", 2}, {"BUILDINGS", 12}, {"SPELLS", 22}, {"FOLLOWERS", 39}, {"COMMANDS", 46}, {"BACK", -1}, {"CLOSE", -2}, {"CONTROLS", -3}};
+static const struct { const char *name; int page; } helps[10] = {{"THE SCREEN", 63}, {"THE WORLD", 2}, {"BUILDINGS", 12}, {"SPELLS", 22}, {"FOLLOWERS", 39}, {"COMMANDS", 46}, {"BACK", -1}, {"CLOSE", -2}, {"CONTROLS", -3}, {"SETTINGS", -4}};
 static volatile int tab_was;
 static volatile int tab = TAB_SPELLS; static int mission; static volatile int pressed = -1;
-enum { H_MAP = 0, H_SHAMAN, H_WORLD, H_BASE, H_PAUSE, H_MENU, H_TAB, H_CELL = H_TAB + NTAB, H_PAD = H_CELL + 24, H_LEFT, H_RIGHT, H_BACK, H_SKIP, H_CLICK, H_NEWS, H_TEXT, H_OLDER, H_PLACE, H_DELETE, H_CLOSE, H_MSG, H_TRIBE = H_MSG + 7, H_FPS = H_TRIBE + 3, H_LANG, H_LANG2, H_KEYS, H_SHEET, H_SLOT, H_DO = H_SLOT + 8, H_UNDO, H_OK, NHIT };
+enum { H_MAP = 0, H_SHAMAN, H_WORLD, H_BASE, H_PAUSE, H_MENU, H_TAB, H_CELL = H_TAB + NTAB, H_PAD = H_CELL + 24, H_LEFT, H_RIGHT, H_BACK, H_SKIP, H_CLICK, H_NEWS, H_TEXT, H_OLDER, H_PLACE, H_DELETE, H_CLOSE, H_MSG, H_TRIBE = H_MSG + 7, H_FPS = H_TRIBE + 3, H_LANG, H_LANG2, H_KEYS, H_SHEET, H_SLOT, H_DO = H_SLOT + 8, H_UNDO, H_OK, H_CHARGE, H_SETS, H_ROW, H_BATTERY = H_ROW + 4, NHIT };
 typedef struct { int16_t x, y, w, h; } Hit; static Hit hit[NHIT];
 static uint32_t was[NHIT + 2];              // what each part showed when it was drawn last
 #define WAS_STRIP was[NHIT]
@@ -191,8 +217,16 @@ enum { O_ATTACK, O_GUARD, O_PATROL, O_QUEUE, O_RELEASE, O_HELP, O_GROUP };
 static const struct { const char *name; int icon, lit; } orders[9] = {{"ATTACK", 659, 660}, {"GUARD HER", 649, 650}, {"PATROL", 672, 673},
     {"QUEUE", 641, 642}, {"RELEASE", 589, 589}, {"HELP", 1027, 1027}, {"GROUP 1", 0, 0}, {"GROUP 2", 0, 0}, {"GROUP 3", 0, 0}};
 static volatile int order = -1;             // O_ATTACK, O_PATROL or O_QUEUE while the next clicks mean that
-static void set_order(int o) { order = o; panel_mods(o == O_ATTACK ? 1 : o == O_PATROL ? 6 : o == O_QUEUE ? 2 : 0); }
-void panel_clicked(void) { if (order == O_ATTACK) set_order(-1); }           // one click only
+static volatile int points; static volatile uint32_t t_nobody;      // how many the order has got; "choose people first"
+// The keys are held only while A is down, for a patrol from its first point to its second, else the game forgets the first (plat3ds.c). Held all the time they stayed when the player had long gone on to something else: with
+// Ctrl the game moves the map where L and R should turn it, and every click was one more point of the patrol
+static void set_order(int o) { order = o; points = 0; }
+int panel_order_mods(void) { return order == O_ATTACK ? 1 : order == O_PATROL ? 6 : order == O_QUEUE ? 2 : 0; }
+int panel_order_goes_on(void) { return order == O_PATROL && points; }
+void panel_turn(int d) { *(uint16_t *)(void *)GPTR(PL + 0x32) = (uint16_t)((G16(PL + 0x32) + d) & 0x7ff); }
+int panel_order_off(void) { int o = order >= 0; set_order(-1); return o; }
+void panel_clicked(void) { if (order >= 0) { points++; if (order == O_ATTACK || (order == O_PATROL && points == 2)) set_order(-1); } }
+static int chg;                             // the spell cards are switches now: which ones get mana
 void panel_go_on(void) { set_order(-1); panel_key(0x39, 0x20); }       // with nothing else held, or the game does not take it
 int panel_plan(void) { return sel_bld() != 0; }
 // A page of text with buttons is open (the tutorial, the story): 849bb81 is 2, its buttons are at 849bbbf (x0, y0, x1, y1), what each does at
@@ -410,6 +444,10 @@ static void spell_card(int i, int sel) {
             text(F_BIG, x + 56, y + h / 2 - 14, T(spell_name[s]), !lit); pips(x + 57, y + h / 2 + 7, most, full, part, 10, 7, 13, charging(s));
         } else { put(F_UI, icon, x + w / 2, y + h / 2 - 4); pips(x + w / 2 - most * 7 / 2, y + h - 10, most, full, part, 5, 5, 7, charging(s)); }
     }
+    if (!unknown && (chg || !charging(s))) {      // what gets no mana is dark; the switches say it with a light as well
+        int on = charging(s); if (!on) dark(x + 3, y + 3, w - 6, h - 6, 120);
+        if (chg) { int r = h > 40 ? 6 : 4, cx = x + w - r - 5, cy = y + r + 5; for (int j = -r - 1; j <= r + 1; j++) for (int k = -r - 1; k <= r + 1; k++) { int d = j * j + k * k; if (d <= (r + 1) * (r + 1)) PX(cx + k, cy + j) = d > r * r ? RGB(40, 18, 6) : on ? RGB(70, 220, 70) : RGB(170, 40, 30); } }
+    }
     touched(x, y, w, h);
 }
 static void bld_card(int i, int sel) {
@@ -443,7 +481,7 @@ static void strip(const char *a, const char *b, int on) {      // what is going 
 static void msg_icon(int i, uint32_t step) {
     const News *e = &news[i]; int h = H_MSG + i, x = hit[h].x, w = hit[h].w, y = 200, fresh = !(e->flags & 2), open = reading && cur.slot == e->slot && cur.num == e->num;
     int lit = pressed == h || open || (fresh && (step & 4)); static const int8_t hop[8] = {0, -2, -3, -2, 0, 0, 0, 0}; int dy = fresh ? hop[step & 7] : 0;
-    slab(x, y, w, 33, lit ? 812 : 803, lit ? 700 : 712); touched(x, y, w, 33); if (i == 6 && nnews > 7) { char s[8]; snprintf(s, sizeof s, "+%d", nnews - 6); textc(F_BIG, x + w / 2, y + 8, s, !lit); return; }
+    slab(x, y, w, 33, lit ? 812 : 803, lit ? 700 : 712); touched(x, y, w, 33); int last = tab == TAB_SPELLS && ncell > 0 && !reading ? 3 : 6; if (i == last && nnews > last + 1) { char s[8]; snprintf(s, sizeof s, "+%d", nnews - last); textc(F_BIG, x + w / 2, y + 8, s, !lit); return; }
     uint32_t k = KIND(e->kind), how = G32(k + 13); clip(x + 1, y + 1, w - 2, 31);
     if (how == 2) { put(F_UI, (int16_t)G16(0x5a0eb0u + 62u * e->spell + (lit ? 0x14 : 0x10)), x + w / 2, y + 16 + dy); }
     else if (how == 3) put(F_UI, (int16_t)G16(k + (lit ? 19 : 17)), x + w / 2, y + (e->team ? 14 : 16) + dy);
@@ -506,7 +544,7 @@ void panel_note(const char *big, const char *small) {
 static void cells(void) {                    // which cards there are, and where
     int n = 0, cols, cards[24][2];
     if (tab == TAB_SPELLS) for (uint32_t k = 0; k < 20 && n < 24; k++) { int s = G8(0x7fda58u + k), st = s && s < 22 ? spell_state(s) : 0; if (st) { cards[n][0] = s; cards[n++][1] = st; } }
-    else if (tab == TAB_ORDERS || tab == TAB_HELP) for (int k = 0; k < 9; k++) { cards[n][0] = k; cards[n++][1] = 1; }
+    else if (tab == TAB_ORDERS || tab == TAB_HELP) for (int k = 0; k < (tab == TAB_HELP ? 10 : 9); k++) { cards[n][0] = k; cards[n++][1] = 1; }
     else for (int k = 0; k < (tab == TAB_BUILD ? 9 : 6); k++) { cards[n][0] = k; cards[n++][1] = tab == TAB_BUILD ? bld_state(bld[k].model) : 1; }
     int same = n == ncell;
     for (int i = 0; i < n && same; i++) same = cards[i][0] == cell[i].id && cards[i][1] == cell[i].state;
@@ -515,7 +553,7 @@ static void cells(void) {                    // which cards there are, and where
     ncell = n; int rows = n ? (n + cols - 1) / cols : 1; if (rows < 3) rows = 3;
     fill(111, 42, 201, 156, 700); dark(111, 42, 201, 156, 141); touched(111, 42, 201, 156);
     for (int i = 0; i < 24; i++) { was[H_CELL + i] = 0; place(H_CELL + i, 0, 0, 0, 0);
-        if (i < n) { cell[i].id = (uint8_t)cards[i][0]; cell[i].state = (uint8_t)cards[i][1]; place(H_CELL + i, 111 + i % cols * 201 / cols, 42 + i / cols * 156 / rows, 201 / cols - 2, 156 / rows - 2); } }
+        if (i < n) { cell[i].id = (uint8_t)cards[i][0]; cell[i].state = (uint8_t)cards[i][1]; place(H_CELL + i, 111 + i % cols * 201 / cols, 42 + i / cols * 156 / rows, tab == TAB_HELP && i == 9 ? 199 : 201 / cols - 2, 156 / rows - 2); } }
 }
 
 static int changed(int h, uint32_t v) { v = v << 1 | 1; if (was[h] == v) return 0; was[h] = v; return 1; }
@@ -560,18 +598,41 @@ static void saves_page(uint32_t ms) {
         place(H_DO, 8, 190, 200, 42); place(H_UNDO, 212, 190, 100, 42);
     }
     for (int i = 0; i < 8; i++) {
-        int lit = i == sv.sel || pressed == H_SLOT + i, over = i == sv.over && ms / 250 & 1, none = !sv.name[i][0] || sv.name[i][0] == '('; const Hit *b = &hit[H_SLOT + i];
+        int lit = i == sv.sel || pressed == H_SLOT + i, over = i == sv.over && ms / 250 & 1, mine = sv.saving && i == 7 && g_set[SET_AUTO], none = mine || !sv.name[i][0] || sv.name[i][0] == '('; const Hit *b = &hit[H_SLOT + i];
         if (!changed(H_SLOT + i, (uint32_t)lit | (uint32_t)over << 1)) continue;
         char n[4]; snprintf(n, sizeof n, "%d", i + 1); slab(b->x, b->y, b->w, b->h, lit ? 812 : none ? 794 : 803, lit ? 700 : none ? 706 : 712); if (none && !lit) dark(b->x + 4, b->y + 4, b->w - 8, b->h - 8, 130); if (over) { rect(b->x + 4, b->y + 4, b->w - 8, 1, RGB(255, 246, 214)); rect(b->x + 4, b->y + b->h - 5, b->w - 8, 1, RGB(255, 246, 214)); }
-        textc(F_BIG, b->x + 18, b->y + 11, n, !lit && !none); text(F_SMALL, b->x + 36, b->y + 13, none ? T("EMPTY") : sv.name[i], !lit && !none); touched(b->x, b->y, b->w, b->h);
+        textc(F_BIG, b->x + 18, b->y + 11, n, !lit && !none); text(F_SMALL, b->x + 36, b->y + 13, mine ? T("AUTOSAVE") : none ? T("EMPTY") : sv.name[i], !lit && !none); touched(b->x, b->y, b->w, b->h);
     }
     int can = sv.can, at = sv.over == 8 && ms / 250 & 1; if (changed(H_DO, (uint32_t)can << 1 | (uint32_t)(pressed == H_DO) | (uint32_t)at << 2)) { int on = can && pressed != H_DO && !at; slab(8, 190, 200, 42, on ? 803 : 812, on ? 712 : 700); textc(F_BIG, 108, 203, T(sv.saving ? "SAVE HERE" : "LOAD"), on); touched(8, 190, 200, 42); }
     { int on = pressed == H_UNDO || (sv.over == 9 && ms / 250 & 1); if (changed(H_UNDO, on)) { slab(212, 190, 100, 42, on ? 812 : 803, on ? 700 : 712); textc(F_SMALL, 262, 206, T("BACK"), !on); touched(212, 190, 100, 42); } }
 }
+// The settings of this version (power3ds.c)
+static void settings_page(uint32_t ms) {
+    static const char *const say[4][3] = {{"OFF", "EVERY 3 MIN"}, {"OFF", "ON"}, {"NEVER", "AFTER 30 S", "AFTER 2 MIN"}, {"OFF", "ON"}}, *const name[4] = {"AUTOSAVE TO SLOT 8", "SAVE THE BATTERY", "BOTTOM SCREEN GOES DARK", "FRAME COUNTER"};
+    if (!was[H_SHEET]) {
+        was[H_SHEET] = 1; ground(0, 0, 320, 240); slab(2, 2, 316, 236, 794, 700); dark(6, 6, 308, 228, 141); touched(0, 0, 320, 240);
+        textc(F_BIG, 160, 9, T("SETTINGS"), 0); for (int i = 0; i < 4; i++) place(H_ROW + i, 8, 31 + 32 * i, 304, 30);
+        textc(F_SMALL, 160, 176, T("THE BATTERY LASTS LONGEST WITH A DARKER"), 0); textc(F_SMALL, 160, 187, T("SCREEN AND NO WI-FI: HOME MENU, TOP LEFT"), 0);
+        place(H_UNDO, 212, 202, 100, 32);
+    }
+    for (int i = 0; i < 4; i++) {
+        int v = i < NSET ? g_set[i] : show_fps != 0, on = v != 0, p = pressed == H_ROW + i, y = 31 + 32 * i; if (!changed(H_ROW + i, (uint32_t)v << 1 | (uint32_t)p)) continue;
+        slab(8, y, 304, 30, p ? 812 : 803, p ? 700 : 712); text(F_SMALL, 18, y + 10, T(name[i]), !p);
+        slab(206, y + 3, 102, 24, on ? 812 : 794, on ? 700 : 706); textc(F_SMALL, 257, y + 10, T(say[i][v]), !on); touched(8, y, 304, 30);
+    }
+    time_t t = time(NULL); struct tm *tm = localtime(&t); static int mn; mn = tm->tm_hour * 60 + tm->tm_min; (void)ms;
+    if (changed(H_BATTERY, (uint32_t)(g_bat + 1) << 13 | (uint32_t)g_charging << 12 | (uint32_t)mn)) {
+        char b[64]; int k = snprintf(b, sizeof b, "%d:%02d", mn / 60, mn % 60); if (g_bat >= 0) snprintf(b + k, sizeof b - (size_t)k, "   %s %d%%%s", T("BATTERY"), g_bat, g_charging ? " +" : "");
+        ground(8, 202, 200, 32); dark(8, 202, 200, 32, 141); textc(F_SMALL, 108, 213, b, 0); touched(8, 202, 200, 32);
+    }
+    if (changed(H_UNDO, pressed == H_UNDO)) { int on = pressed == H_UNDO; slab(212, 202, 100, 32, on ? 812 : 803, on ? 700 : 712); textc(F_SMALL, 262, 213, T("BACK"), !on); touched(212, 202, 100, 32); }
+}
+int plat_menu_open(void);
+int panel_needed(void) { return page_was || panel_box(-1, -1) || panel_space() || plat_menu_open() || (g_bat_low && panel_ms() - (uint32_t)g_bat_low < 15000); }      // this screen has something to say
 static int full_page(uint32_t ms) {
-    int p = menu_saves(&sv) ? 1 : sheet ? 2 : 0;
+    int p = menu_saves(&sv) ? 1 : sheet ? 1 + sheet : 0;
     if (p != page_was) { page_was = p; memset(was, 0, sizeof was); pressed = -1; ncell = 0; for (int i = 0; i < NHIT; i++) place(i, 0, 0, 0, 0); if (p == 2) keys_page(); }
-    if (p == 1) saves_page(ms);
+    if (p == 1) saves_page(ms); else if (p == 3) settings_page(ms);
     return p;
 }
 
@@ -585,10 +646,10 @@ static void pad_screen(uint32_t ms) {               // menus and films: the styl
     // While the main menu is there: controls, frame counter and, with the Polish texts on the card, the language
     static uint32_t pages, t_page; if (g_menu_pages != pages) { pages = g_menu_pages; t_page = ms | 1; }
     int menu = t_page && (ms | 1) - t_page < 500, lang = menu && language_choice();
-    if (changed(H_LANG, (uint32_t)menu | (uint32_t)polish() << 1 | (uint32_t)(pressed == H_LANG) << 2 | (uint32_t)(pressed == H_LANG2) << 3 | (uint32_t)(pressed == H_KEYS) << 4 | (uint32_t)(show_fps != 0) << 5 | (uint32_t)(pressed == H_FPS) << 6)) {
+    if (changed(H_LANG, (uint32_t)menu | (uint32_t)polish() << 1 | (uint32_t)(pressed == H_LANG) << 2 | (uint32_t)(pressed == H_LANG2) << 3 | (uint32_t)(pressed == H_KEYS) << 4 | (uint32_t)(pressed == H_FPS) << 6)) {
         fill(10, 10, 300, 174, 700); dark(10, 10, 300, 174, 150); touched(10, 10, 300, 174); place(H_KEYS, 62, 88, menu ? 97 : 0, 30); place(H_FPS, 161, 88, menu ? 97 : 0, 30);
         textc(F_BIG, 160, menu ? 38 : 74, "Populous", 0); textc(F_SMALL, 160, menu ? 62 : 104, T("SLIDE TO MOVE THE CURSOR, TAP TO CLICK"), 0);
-        if (menu) for (int k = 0; k < 2; k++) { int on = pressed == (k ? H_FPS : H_KEYS), x = 62 + 99 * k; slab(x, 88, 97, 30, on ? 812 : 803, on ? 700 : 712); textc(F_SMALL, x + 48, 98, T(k ? show_fps ? "FPS: ON" : "FPS: OFF" : "CONTROLS"), !on); }
+        if (menu) for (int k = 0; k < 2; k++) { int on = pressed == (k ? H_FPS : H_KEYS), x = 62 + 99 * k; slab(x, 88, 97, 30, on ? 812 : 803, on ? 700 : 712); textc(F_SMALL, x + 48, 98, T(k ? "SETTINGS" : "CONTROLS"), !on); }
         for (int k = 0; k < 2; k++) {
             int x = 62 + 99 * k, on = k == polish() || pressed == H_LANG + k; place(H_LANG + k, x, 146, lang ? 97 : 0, 30); if (!lang) continue;
             slab(x, 146, 97, 30, on ? 812 : 803, on ? 700 : 712); textc(F_SMALL, x + 48, 156, k ? "POLSKI" : "ENGLISH", !on);
@@ -623,6 +684,11 @@ int panel_load(const char *data) {           // the graphics, once
     }
     { extern void *linearAlloc(size_t); uint32_t n = files[F_UNIT].size; units = linearAlloc(n);
       if (units && !fseek(files[F_UNIT].f, 0, SEEK_SET)) units_n = (uint32_t)fread(units, 1, n, files[F_UNIT].f); }
+#ifdef SLOWTEST
+    { int old_way(void); if (!old_way()) signs_load(); }
+#else
+    signs_load();
+#endif
     static const uint16_t need[][2] = {{354, 413}, {676, 681}, {690, 693}, {700, 700}, {706, 706}, {712, 712}, {794, 820}, {875, 875}, {1028, 1054}};
     for (size_t k = 0; k < sizeof need / sizeof need[0]; k++) for (int i = need[k][0]; i <= need[k][1]; i++) spr(F_UI, i);
     if (!(a_st = whole(data, "VSTART-0.ANI", &n_st, 4)) || !(a_fr = whole(data, "VFRA-0.ANI", &n_fr, 8)) || !(a_el = whole(data, "VELE-0.ANI", &n_el, 10))) return 0;
@@ -688,7 +754,7 @@ int panel_update(int in_mission, uint32_t ms, int r[4]) {
             uint32_t p = pressed == H_CELL + i; int c = cell[i].id;
             if (tab == TAB_SPELLS) {
                 uint32_t t = 0x5a0eb0u + 62u * (uint32_t)c, cost = G32(t + 4), part = cost ? (uint32_t)((uint64_t)G32(PL + 0x969 + 4u * (uint32_t)c) * (hit[H_CELL + i].w > 100 ? 8u : 3u) / cost) : 0;
-                if (changed(H_CELL + i, p | (uint32_t)(c == ss) << 1 | (uint32_t)(G8(P2 + 0x14 + (uint32_t)c) & 15) << 2 | part << 8 | (uint32_t)charging(c) << 6)) spell_card(i, c == ss);
+                if (changed(H_CELL + i, p | (uint32_t)(c == ss) << 1 | (uint32_t)(G8(P2 + 0x14 + (uint32_t)c) & 15) << 2 | part << 9 | (uint32_t)charging(c) << 6 | (uint32_t)chg << 7)) spell_card(i, c == ss);
             } else if (tab == TAB_BUILD) { int on = sb && bld[c].model == sb; if (changed(H_CELL + i, p | (uint32_t)on << 1)) bld_card(i, on); }
             else if (tab == TAB_HELP) { if (changed(H_CELL + i, p)) help_card(i); }
             else if (tab == TAB_ORDERS) { if (changed(H_CELL + i, p | (uint32_t)(c == order) << 1)) order_card(i, c == order); }
@@ -696,27 +762,40 @@ int panel_update(int in_mission, uint32_t ms, int r[4]) {
         }
         int most = (int)G32(PL + 0x961), now = (int)G32(PL + 0x95d), mana = most > 0 && now > 0 ? (int)((int64_t)now * 62 * 256 / ((int64_t)most * 456)) : 0; if (mana > 62) mana = 62; if (changed(H_BACK, (uint32_t)mana)) mana_bar(mana);
         char a[32], b[32];
-        int fly = panel_flyby(), end = panel_space(), plain = !box && !fly && !end && tab != TAB_HELP && order < 0 && !t_won, clk = pressed == H_CLICK;
-        place(H_SKIP, 110, 200, fly ? 203 : 0, 33); place(H_CLICK, 110, 200, fly || plain || box ? 0 : 203, 33); place(H_OK, 110, 200, box ? 203 : 0, 33);
-        for (int i = 0; i < 7; i++) place(H_MSG + i, 110 + 29 * i, 200, plain && i < nnews ? 28 : 0, 33);
+        if (tab != TAB_SPELLS || reading) chg = 0;
+        if (t_nobody && ms - t_nobody > 2500) t_nobody = 0;
+        int save_busy(void); extern volatile int g_save_failed; extern int g_home_waits; int bad = g_save_failed && ms - (uint32_t)g_save_failed < 15000, saving = bad || save_busy();
+        int low = g_bat_low && ms - (uint32_t)g_bat_low < 15000; if (low) saving = 1;
+        int nobody = t_nobody != 0, fly = panel_flyby(), end = panel_space(), plain = !box && !fly && !end && tab != TAB_HELP && order < 0 && !t_won && !chg && !nobody && !saving, clk = pressed == H_CLICK || pressed == H_CHARGE;
+        int sp = plain && tab == TAB_SPELLS && !reading && ncell > 0, most_msg = sp ? 4 : 7;      // the switch for the mana stands at the right of the messages
+        place(H_SKIP, 110, 200, fly ? 203 : 0, 33); place(H_CLICK, 110, 200, fly || plain || box || chg || nobody ? 0 : 203, 33); if (chg && !fly && !box && !end) place(H_CHARGE, 110, 200, 203, 33); else place(H_CHARGE, 228, 200, sp ? 85 : 0, 33); place(H_OK, 110, 200, box ? 203 : 0, 33); int opts = !box && !fly && !end && tab != TAB_HELP && plat_menu_open(); place(H_SETS, 110, 200, opts ? 203 : 0, 33); if (opts) { place(H_CLICK, 0, 0, 0, 0); place(H_CHARGE, 0, 0, 0, 0); plain = 0; }
+        for (int i = 0; i < 7; i++) place(H_MSG + i, 110 + 29 * i, 200, plain && i < nnews && i < most_msg ? 28 : 0, 33);
         const char *tap = ""; b[0] = 0;
         if (end) { snprintf(a, sizeof a, "%s", T("THE MAP IS OVER")); tap = "TAP OR A"; }
         else if (tab == TAB_HELP) { snprintf(a, sizeof a, "%s", T("HELP")); tap = "D-PAD: LINKS, A: OPEN"; }
         else if (fly) { snprintf(a, sizeof a, "%s", T("FLYBY")); tap = "X OR TAP TO SKIP"; }
         else if (order == O_ATTACK) { snprintf(a, sizeof a, "%s", T("ATTACK")); tap = "A ON THE ENEMY"; }
-        else if (order == O_PATROL) { snprintf(a, sizeof a, "%s", T("PATROL")); tap = "A ON EACH POINT"; }
-        else if (order == O_QUEUE) { snprintf(a, sizeof a, "%s", T("QUEUE")); tap = "A ON EACH TARGET"; }
+        else if (order == O_PATROL) { snprintf(a, sizeof a, "%s", T("PATROL")); tap = points ? "A: ONE MORE POINT, B: DONE" : "A: WHERE TO, B: CANCEL"; }
+        else if (order == O_QUEUE) { snprintf(a, sizeof a, "%s", T("QUEUE")); tap = points ? "A: THE NEXT ONE, B: DONE" : "A ON EACH TARGET"; }
+        else if (low && !bad && !chg) { snprintf(a, sizeof a, T("BATTERY: %d%%"), g_bat); tap = save_busy() ? "SAVING, DO NOT SWITCH OFF YET" : "TIME FOR THE CHARGER"; }
+        else if (saving && !chg) { snprintf(a, sizeof a, "%s", T(bad ? "THE GAME IS NOT SAVED" : "SAVING")); tap = bad ? "IS THE CARD FULL?" : g_home_waits ? "THEN COMES THE HOME MENU" : "DO NOT SWITCH OFF YET"; }
+        else if (nobody) { snprintf(a, sizeof a, "%s", T("CHOOSE PEOPLE FIRST")); }
+        else if (chg) { snprintf(a, sizeof a, "%s", T("TAP A SPELL: CHARGE IT OR NOT")); tap = "TAP HERE WHEN DONE"; }
         else if (t_won) { snprintf(a, sizeof a, T("NEW: %s"), won); tap = ""; }
         else a[0] = 0;
         snprintf(b, sizeof b, "%s", *tap ? T(tap) : "");
-        uint32_t v = (uint32_t)fly << 31 ^ (uint32_t)clk << 30 ^ (uint32_t)(order + 1) << 27 ^ (uint32_t)end << 26 ^ (t_won ? 0x155u << 14 : 0) ^ (tab == TAB_HELP ? 0x2a5u << 13 : 0); if (!v) v = 1;
+        uint32_t v = (uint32_t)fly << 31 ^ (uint32_t)clk << 30 ^ (uint32_t)(order + 1) << 27 ^ (uint32_t)end << 26 ^ (t_won ? 0x155u << 14 : 0) ^ (tab == TAB_HELP ? 0x2a5u << 13 : 0) ^ (uint32_t)points * 0x101u ^ (chg ? 0x3u << 10 : 0) ^ (nobody ? 0x5u << 10 : 0) ^ (low ? 0x77u << 12 ^ (uint32_t)save_busy() << 11 : 0) ^ (saving ? bad ? 0x37u << 9 : g_home_waits ? 0x35u << 9 : 0x33u << 9 : 0); if (!v) v = 1;
         static uint32_t step_was; uint32_t mst = ms / 110; int hopping = mst != step_was; step_was = mst;
         if (box) {
             uint32_t p = 0x50000000u | (uint32_t)(pressed == H_OK) << 1 | (ms / 500 & 1) << 2 | 1; int on = pressed == H_OK || (ms / 500 & 1);
             if (WAS_STRIP != p) { WAS_STRIP = p; ground(110, 200, 203, 33); slab(110, 200, 203, 33, on ? 812 : 803, on ? 700 : 712); textc(F_BIG, 211, 208, T("A: GO ON"), !on); touched(110, 200, 203, 33); }
+        } else if (opts) {
+            uint32_t p = 0x60000000u | (uint32_t)(pressed == H_SETS) << 1 | 1; int on = pressed == H_SETS;
+            if (WAS_STRIP != p) { WAS_STRIP = p; ground(110, 200, 203, 33); slab(110, 200, 203, 33, on ? 812 : 803, on ? 700 : 712); textc(F_BIG, 211, 208, T("SETTINGS"), !on); touched(110, 200, 203, 33); }
         } else if (plain) {         // nothing to say about a spell or an order: the messages
-            uint32_t p = 0x40000000u | (uint32_t)nnews << 1 | 1; if (WAS_STRIP != p) { WAS_STRIP = p; ground(110, 200, 203, 33); touched(110, 200, 203, 33); for (int i = 0; i < 7; i++) was[H_MSG + i] = 0; if (!nnews) textc(F_SMALL, 211, 211, T("NO MESSAGES"), 0); }
-            for (int i = 0; i < 7 && i < nnews; i++) { int fresh = !(news[i].flags & 2); if (changed(H_MSG + i, (uint32_t)news[i].num << 8 | (uint32_t)news[i].slot << 3 | (uint32_t)fresh << 2 | (uint32_t)(pressed == H_MSG + i) << 1 | (uint32_t)(reading && cur.slot == news[i].slot)) || (fresh && hopping)) msg_icon(i, mst); }
+            uint32_t p = 0x40000000u | (uint32_t)sp << 9 | (uint32_t)nnews << 1 | 1; if (WAS_STRIP != p) { WAS_STRIP = p; ground(110, 200, 203, 33); touched(110, 200, 203, 33); for (int i = 0; i < 7; i++) was[H_MSG + i] = 0; was[H_CHARGE] = 0; if (!nnews) textc(F_SMALL, sp ? 168 : 211, 211, T("NO MESSAGES"), 0); }
+            if (sp && changed(H_CHARGE, clk)) { slab(228, 200, 85, 33, clk ? 812 : 803, clk ? 700 : 712); textc(F_SMALL, 270, 211, T("CHARGING"), !clk); touched(228, 200, 85, 33); }
+            for (int i = 0; i < most_msg && i < nnews; i++) { int fresh = !(news[i].flags & 2); if (changed(H_MSG + i, (uint32_t)news[i].num << 8 | (uint32_t)news[i].slot << 3 | (uint32_t)fresh << 2 | (uint32_t)(pressed == H_MSG + i) << 1 | (uint32_t)(reading && cur.slot == news[i].slot)) || (fresh && hopping)) msg_icon(i, mst); }
         } else if (WAS_STRIP != v) { WAS_STRIP = v; strip(a, b, clk); }
     }
     if (dx1 <= dx0) return 0;
@@ -742,7 +821,7 @@ static void widget_call(uint32_t fn, uint32_t arg) {   // the game's click funct
     static uint32_t w; if (!w) w = guest_alloc(0x80);
     guest_set(w + 0x63, arg); guest(fn, 1, w);
 }
-void panel_tab_next(void) { if (mission && tab != TAB_HELP) tab = (tab + 1) % NTAB; }
+void panel_tab_next(void) { if (mission && tab != TAB_HELP) { set_order(-1); tab = (tab + 1) % NTAB; } }
 // what a tap does; in the game's thread between two frames. down: on touching, otherwise on letting go. held: for a while
 void panel_action(int h, int x, int y, int down, int held) {
     if (h == H_BACK) { if (!down) panel_key(0x01, 0x1B); return; }
@@ -751,9 +830,11 @@ void panel_action(int h, int x, int y, int down, int held) {
         return;
     }
     if (h == H_SHEET) { if (!down) sheet = 0; return; }
-    if (h >= H_SLOT && h <= H_UNDO) { if (!down) menu_saves_press(h == H_DO ? 8 : h == H_UNDO ? 9 : h - H_SLOT); return; }
+    if (h >= H_SLOT && h <= H_UNDO && !(h == H_UNDO && page_was == 3)) { if (!down) menu_saves_press(h == H_DO ? 8 : h == H_UNDO ? 9 : h - H_SLOT); return; }
     if (h == H_KEYS) { if (!down) sheet = 1; return; }
-    if (h == H_FPS) { if (!down) show_fps = !show_fps; return; }      // plat3ds.c remembers it
+    if (h == H_FPS || h == H_SETS) { if (!down) sheet = 2; return; }
+    if (h >= H_ROW && h < H_ROW + 4) { if (!down) { if (h - H_ROW < NSET) set_next(h - H_ROW); else show_fps = !show_fps; } return; }      // plat3ds.c remembers the counter
+    if (h == H_UNDO) { if (!down) sheet = 0; return; }
     if (h == H_LANG || h == H_LANG2) { if (!down) { panel_language(h == H_LANG2 ? 21 : 9); memset(was, 0, sizeof was); } return; }
     if (!mission) return;
     if (h == H_SKIP) { if (!down && panel_flyby()) guest(0x4da960u, 0); return; }
@@ -761,11 +842,13 @@ void panel_action(int h, int x, int y, int down, int held) {
         if (down) grab = cam(); else if (held) map_go(grab, -x, y); else map_go(cam(), x - MX - MW / 2, MH / 2 - (y - MY));
         return;
     }
+    if (order >= 0 && h != H_CLICK && !(tab == TAB_ORDERS && h >= H_CELL && h < H_PAD) && h != H_WORLD && h != H_BASE) set_order(-1);      // the player has gone on to something else
     if (h >= H_TAB && h < H_CELL) { if (down) { if (reading) close_news(); if (tab == TAB_HELP) { tab_was = h - H_TAB; help_do(-2); } else tab = h - H_TAB; } return; }
     if (down) return;
     static uint32_t t_sh;
     switch (h) {
     case H_SHAMAN: { uint32_t t = panel_ms(); if (t - t_sh < 700) panel_key(0x34, 0xBE); else widget_call(0x4051f0u, 7); t_sh = t; break; }   // twice: go to her
+    case H_CHARGE: chg = !chg; break;
     case H_WORLD: panel_key(0x1C, 0x0D); break;
     case H_BASE: panel_key(0x23, 0x48); break;
     case H_PAUSE: panel_key(0x19, 0x50); break;
@@ -783,11 +866,12 @@ void panel_action(int h, int x, int y, int down, int held) {
     default: {
         int i = h - H_CELL;
         if (i < 0 || i >= ncell || cell[i].state == 4 || !cell[i].state) break;
-        if (tab == TAB_SPELLS) { uint32_t slot = 0; while (slot < 20 && G8(0x7fda58u + slot) != cell[i].id) slot++; widget_call(held ? 0x402910u : 0x402880u, slot); }   // held: charge it or not
+        if (tab == TAB_SPELLS) { uint32_t slot = 0; while (slot < 20 && G8(0x7fda58u + slot) != cell[i].id) slot++; widget_call(held || chg ? 0x402910u : 0x402880u, slot); }   // held: charge it or not
         else if (tab == TAB_BUILD) widget_call(0x401bd0u, bld[cell[i].id].model);
-        else if (tab == TAB_HELP) { if (helps[cell[i].id].page == -3) sheet = 1; else help_do(helps[cell[i].id].page); }
+        else if (tab == TAB_HELP) { if (helps[cell[i].id].page < -2) sheet = -2 - helps[cell[i].id].page; else help_do(helps[cell[i].id].page); }
         else if (tab == TAB_ORDERS) { int o = cell[i].id;
-            if (o == O_ATTACK || o == O_PATROL || o == O_QUEUE) set_order(order == o ? -1 : o);
+            if (o == O_ATTACK || o == O_PATROL || o == O_QUEUE) { if (order == o) set_order(-1); else if (!G32(PL + 0x931)) { set_order(-1); t_nobody = panel_ms() | 1; } else set_order(o); }
+            else if (order >= 0 && (set_order(-1), 0)) ;
             else if (o == O_GUARD) panel_key(0x22, 0x47); else if (o == O_RELEASE) panel_key(0x31, 0x4E); else if (o == O_HELP) panel_key(0x3B, 0x70);
             else { int g = o - O_GROUP; if (held) { set_order(-1); panel_mods(1); } panel_key(2 + g, 0x31 + g); if (held) panel_mods(0); }
         }

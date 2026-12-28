@@ -1,3 +1,6 @@
+#ifndef VERSION_TEXT
+#define VERSION_TEXT "0.2.9"      // a trial says its own: make XFLAGS=
+#endif
 #include <time.h>
 // 3DS platform: the game on the top screen, a panel with keys and a trackpad on the bottom one, input as Win32
 // messages and DirectInput, logging, test script.
@@ -10,6 +13,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include "panel3ds.h"
+#include "power3ds.h"
 #include <malloc.h>
 #include <unistd.h>
 
@@ -29,6 +33,7 @@ uint64_t mach_absolute_time(void) {   // ns; 268111856 ticks per second
 
 // verbose runs: a high-priority thread that reports where every guest thread is
 static volatile int step;
+int g_home_waits;      // HOME was pressed while a saved game is on its way to the card
 static CPU *dbg_cpu[16]; static uint32_t dbg_tid[16]; static int dbg_n;
 void dbg_add_thread(CPU *R, uint32_t tid) { if (dbg_n < 16) { dbg_cpu[dbg_n] = R; dbg_tid[dbg_n++] = tid; } }
 static uint32_t nframes; uint32_t g_frames; extern uint32_t part_us[2];
@@ -46,8 +51,9 @@ static void where(const char *why) {      // every thread of the game: registers
         fprintf(stderr, "%s\n", b);
     }
     if (g_frame_sp) {
+        // above 0x100000, not from it on: the word before the program is nobody's, and the number 0x100000 itself lay on the stack once (crash on the console, 2026-12-29)
         int o = snprintf(b, sizeof b, "[%s] our stack:", why); uint32_t end = (uint32_t)__exidx_start;
-        for (uint32_t a = g_frame_sp + 256, k = 0; a > g_frame_sp - 3072 && k < 60 && o < 660; a -= 4) { uint32_t v = *(volatile uint32_t *)a; if (v >= 0x100000 && v < end && (v & 3) == 0 && (*(volatile uint32_t *)(v - 4) & 0x0f000000) == 0x0b000000) { o += snprintf(b + o, sizeof b - (size_t)o, " %lx", (unsigned long)v); k++; } }
+        for (uint32_t a = g_frame_sp + 256, k = 0; a > g_frame_sp - 3072 && k < 60 && o < 660; a -= 4) { uint32_t v = *(volatile uint32_t *)a; if (v > 0x100000 && v < end && (v & 3) == 0 && (*(volatile uint32_t *)(v - 4) & 0x0f000000) == 0x0b000000) { o += snprintf(b + o, sizeof b - (size_t)o, " %lx", (unsigned long)v); k++; } }
         fprintf(stderr, "%s\n", b);
     }
 #ifdef POPTB_D3D
@@ -65,7 +71,7 @@ static void watchdog(void *arg) {         // always there: the picture stands st
 }
 
 #ifdef PROF   // sampling profiler: prof_cur is set by every recompiled function (see prof.sh)
-volatile uint32_t prof_cur; static volatile int in_mission;
+volatile uint32_t prof_cur, prof_st[256]; volatile int prof_in, prof_id, prof_d; static volatile int in_mission;
 static struct { uint32_t f, n; } ph[3][4096]; static uint32_t ph_total[3];   // missions, menus and maps, loading (no frame for 0.3 s)
 int net_test(void);
 static void prof_say(void) {     // the most sampled functions into the log
@@ -84,7 +90,13 @@ static void sampler(void *arg) {
         if (nframes != fr) { fr = nframes; idle = 0; } else if (++idle > 300) k = 2;
         if (!k) { uint32_t tn = rd32(GA(0x88571cu)); if (tn != turn) { turn = tn; still = 0; } else if (++still > 250) continue; }   // only while turns go by
         else if (k == 1 && now_ms() - g_start_ms < 40000) continue;
-        uint32_t f = prof_cur, i = (f * 2654435761u) >> 20;
+        extern volatile int stage_now; uint32_t f = prof_cur; { static uint16_t by[13][4096]; static uint32_t nb; static int off; uint32_t j = (f * 2654435761u) >> 20; static uint32_t who[4096]; while (who[j] && who[j] != f) j = (j + 1) & 4095; if (!k) { extern volatile int bench_late __attribute__((weak)); int sn = stage_now; if (sn == ST_TURN && &bench_late && bench_late) sn = ST_ROWS; who[j] = f; if (by[sn][j] < 65535) by[sn][j]++; if (++nb % 10000 == 0 && !off) { FILE *o = fopen(DIR3 "/stagef.txt", "w"); if (o) { for (int q = 0; q < 13; q++) for (int z = 0; z < 4096; z++) if (by[q][z]) fprintf(o, "%d %lx %u\n", q, (unsigned long)who[z] - 0x7c00000ul, by[q][z]); fclose(o); } } } } uint32_t i = (f * 2654435761u) >> 20;
+#ifdef PROFSLOW      // only the turns that took longer than that many ms
+        static uint32_t ring[4096], deep[512][12]; static int rn, last; int in = prof_in; if (in != last) { last = in; if (rn > PROFSLOW) { for (int r = 0; r < rn && r < 512; r++) { uint32_t g = ring[r], j = (g * 2654435761u) >> 20; while (ph[0][j].n && ph[0][j].f != g) j = (j + 1) & 4095; ph[0][j].f = g; ph[0][j].n++; ph_total[0]++; }
+            fprintf(stderr, "[slow turn] %d\n", rn); static FILE *o2; if (!o2) o2 = fopen(DIR3 "/stacks.txt", "w"); if (o2) { for (int r = 0; r < rn && r < 512; r++) { for (int j = 0; j < 12; j++) if (deep[r][j]) fprintf(o2, "%lx ", (unsigned long)deep[r][j] - 0x7c00000ul); fputc('\n', o2); } fputs("-\n", o2); fflush(o2); } static int wr; if (++wr % 4 == 0) { FILE *o = fopen(DIR3 "/prof.txt", "w"); if (o) { for (int j = 0; j < 4096; j++) if (ph[0][j].n) fprintf(o, "%lx %lu\n", (unsigned long)ph[0][j].f, (unsigned long)ph[0][j].n); fclose(o); } } } rn = 0; } if (!in) continue;
+        if (rn < 512) { ring[rn] = f; int d = prof_d, k0 = d > 12 ? d - 12 : 0; for (int j = 0; j < 12; j++) deep[rn][j] = k0 + j < d ? prof_st[(k0 + j) & 255] : 0; }
+        rn++; continue;
+#endif
         while (ph[k][i].n && ph[k][i].f != f) i = (i + 1) & 4095;
         ph[k][i].f = f; ph[k][i].n++;
         if (++ph_total[k] % 2000 == 0 && !net_test()) {
@@ -100,17 +112,24 @@ static void ticker(void *arg) { (void)arg; for (;;) { svcSleepThread(4000000); P
 static void panel_init(void);
 static void input_thread(void *arg);
 void log_open(const char *), log_sync(void), log_close(void);
+#ifndef BENCH
+#define LOGNAME "/log.txt"
+#elif defined PROF
+#define LOGNAME "/profil.txt"
+#else
+#define LOGNAME "/test.txt"
+#endif
 void plat_init(void) {
     svcGetThreadId(&main_tid, CUR_THREAD_HANDLE);
     gfxInit(GSP_RGB565_OES, GSP_RGB565_OES, false);
     gfxSetDoubleBuffering(GFX_BOTTOM, false);
     gfxSwapBuffers();
-    log_open(DIR3 "/log.txt");
+    log_open(DIR3 LOGNAME);
     bool n3 = false; APT_CheckNew3DS(&n3);
     if (n3) osSetSpeedupEnable(true);   // 804 MHz and the L2 cache
     fprintf(stderr, "New 3DS: %d, app memory %lu KB, used %lu KB\n", n3,
             osGetMemRegionSize(MEMREGION_APPLICATION) >> 10, osGetMemRegionUsed(MEMREGION_APPLICATION) >> 10);
-    { void fx_install(void), language_start(void); fx_install(); language_start(); }
+    { void fx_install(void), language_start(void), set_load(void); fx_install(); language_start(); set_load(); }
     g_start_ms = now_ms();
     threadCreate(ticker, NULL, 4096, 0x1F, -2, true);
 #ifdef PROF
@@ -141,6 +160,7 @@ void plat_quit(int code) {
 #ifdef PROF
     if (net_test()) prof_say();
 #endif
+    { void save_flush(int most_ms); save_flush(30000); }      // a saved game still on its way to the card
     g_leaving = 1; threadCreate(last_resort, NULL, 8192, 0x18, -2, true);
     int by_system = aptShouldClose(); fprintf(stderr, "quit: GPU right %d, closed by the system %d\n", gspHasGpuRight(), by_system);
 uint32_t t_quit = now_ms();
@@ -156,7 +176,7 @@ uint32_t t_quit = now_ms();
     { void net_results(void); int net_test(void); if (net_test() && !by_system) { left_apt = -1000; panel_show_note(); net_results(); left_apt = 0; } }
 #endif
     bool n3 = false; APT_CheckNew3DS(&n3); if (n3) osSetSpeedupEnable(false);
-    gfxExit(); STEP("screens given back");
+    { void light_on(void); light_on(); } gfxExit(); STEP("screens given back");
     // what __appExit does, the card last, so that the log tells which of them does not come back
     APT_SetAppCpuTimeLimit(0); STEP("second core given back");
     hidExit(); STEP("buttons given back");
@@ -169,7 +189,7 @@ uint32_t t_quit = now_ms();
     for (;;) svcSleepThread(1000000000);
 }
 void plat_error(const char *msg) {
-    fflush(NULL);
+    fflush(NULL); { void light_on(void); light_on(); }
     consoleInit(GFX_TOP, NULL);
     printf("Populous 3DS\n\n%s\n\nPress START to quit.\n", msg);
     fflush(stderr); log_sync(); aptSetHomeAllowed(false);      // the HOME menu went down when the game was left from here through it
@@ -287,6 +307,7 @@ int plat_wide_ok(void) {
     }
     return wide_ok;
 }
+static int last_flat;       // the last picture came without the 3D card
 static void to_screen(const uint8_t *pix, int w, int h, int pitch, int pal, int all) {
     int wide_ok = plat_wide_ok();
     int menu = pal && w == 640 && h == 480; skip_top = 0; if (!menu) menu_shown = 0;
@@ -371,12 +392,13 @@ static void frame_rec(void) {
     for (int i = 0; i < 6; i++) { o[i] = (uint16_t)(now[i] >= was[i] ? now[i] - was[i] : now[i]); was[i] = now[i]; }
     for (int i = 0; i < 24; i++) { f.part[i] = us16(turn_us[i]); turn_us[i] = 0; } f.turns = (uint16_t)turn_count; turn_count = 0;
     gpu_rec(v); f.gpu = us16(v[0]); f.list = us16(v[1]); f.batches = (uint16_t)v[2]; f.verts = (uint16_t)v[3]; f.heap = (uint16_t)(g_heap_now >> 10); f.state = G8(0x877598u);
-    { extern uint32_t gil_lost[3], g_heads[2]; extern volatile uint32_t snd_busy; static uint32_t s0, h0; uint16_t x[7] = {us16(gil_lost[0]), us16(gil_lost[1]), (uint16_t)(gil_lost[2] >> 2), us16(snd_busy - s0), (uint16_t)(g_heads[1] - h0), 0, 0}; s0 = snd_busy; h0 = g_heads[1]; gil_lost[0] = gil_lost[1] = gil_lost[2] = 0; memcpy(f.pad, x, sizeof x); }      // us the game lost to other threads, in the queue behind them, where the longest began; us of sound; reads from the card that held it up
+    { extern uint32_t gil_lost[3], g_heads[2]; extern volatile uint32_t snd_busy; static uint32_t s0, h0; uint16_t x[7] = {us16(gil_lost[0]), us16(gil_lost[1]), (uint16_t)(gil_lost[2] >> 2), us16(snd_busy - s0), (uint16_t)(g_heads[1] - h0), 0, 0}; { extern int gl_shown, gl_on; x[5] = (uint16_t)gl_shown; x[6] = (uint16_t)gl_on; } s0 = snd_busy; h0 = g_heads[1]; gil_lost[0] = gil_lost[1] = gil_lost[2] = 0; memcpy(f.pad, x, sizeof x); }      // us the game lost to other threads, in the queue behind them, where the longest began; us of sound; reads from the card that held it up
     frames_put(&f, sizeof f);
 }
+volatile int stage_now;
 int stage(int k) {
     static u64 last; static int cur; u64 t = svcGetSystemTick(); uint32_t d = (uint32_t)(t - last); stage_t[cur] += d; rec_t[cur] += d; if (d > stage_max[cur]) stage_max[cur] = d;
-    last = t; int o = cur; if (k != cur) stage_n[k]++; cur = k; return o;
+    last = t; int o = cur; if (k != cur) stage_n[k]++; cur = k; stage_now = k; return o;
 }
 static void stage_report(uint32_t frames) {
     static const char *const name[ST_N] = {"rest", "turn", "prepare", "land", "objects", "2D", "sort", "hand over", "wait", "show", "rows", "tris", "things"};
@@ -384,6 +406,8 @@ static void stage_report(uint32_t frames) {
     if (!frames) return; fprintf(stderr, "[stage] us in a picture:");
     for (int i = 0; i < ST_N; i++) { fprintf(stderr, " %s %lu (most %lu)", name[i], (unsigned long)(stage_t[i] / 268 / frames), (unsigned long)(stage_max[i] / 268)); }
     fprintf(stderr, "; objects %lu, %lu not in the picture (%lu wrong, %lu more without a face), sprites %lu, %lu not; light of objects known %lu, new %lu, wrong %lu; land: points %lu, tiles %lu, triangles %lu; turns %lu of %lu us\n", (unsigned long)(object_seen / frames), (unsigned long)(object_cut / frames), (unsigned long)object_wrong, (unsigned long)(object_none / frames), (unsigned long)(sprite_seen / frames), (unsigned long)(sprite_cut / frames), (unsigned long)(shade_hit / frames), (unsigned long)shade_miss, (unsigned long)shade_bad, (unsigned long)(land_count[0] / frames), (unsigned long)(land_count[1] / frames), (unsigned long)(land_count[2] / frames), (unsigned long)stage_n[ST_TURN], (unsigned long)(stage_n[ST_TURN] ? stage_t[ST_TURN] / 268 / stage_n[ST_TURN] : 0));
+    extern uint32_t late_n, late_odd; fprintf(stderr, "[sort] by the second core %lu of %lu lists, odd %lu\n", (unsigned long)late_n, (unsigned long)frames, (unsigned long)late_odd); late_n = late_odd = 0; { extern uint32_t fresh_n, fresh_late; fprintf(stderr, "[land] new tiles put straight into the sheets %lu, too early %lu\n", (unsigned long)fresh_n, (unsigned long)fresh_late); fresh_n = fresh_late = 0; } { extern uint32_t map_saved, map_made; fprintf(stderr, "[map] made %lu, kept %lu\n", (unsigned long)map_made, (unsigned long)map_saved); map_saved = map_made = 0; }
+    { extern uint32_t side_us, side_wait_us, side_late; extern uint32_t tiles_first, tiles_again, tiles_later, level_corners, level_times, paint_done; static uint32_t pd; fprintf(stderr, "[land] tiles painted first %lu, again %lu, later %lu; ground moved: %lu corners in %lu times, %lu coarse tiles\n", (unsigned long)tiles_first, (unsigned long)tiles_again, (unsigned long)tiles_later, (unsigned long)level_corners, (unsigned long)level_times, (unsigned long)(paint_done - pd)); pd = paint_done; tiles_first = tiles_again = tiles_later = level_corners = level_times = 0; fprintf(stderr, "[land] by the second core: %lu us a picture, waited for %lu us, %lu of %lu times\n", (unsigned long)(side_us / frames), (unsigned long)(side_wait_us / frames), (unsigned long)side_late, (unsigned long)frames); side_us = side_wait_us = side_late = 0; }
     memset(land_count, 0, sizeof land_count); shade_hit = shade_miss = object_seen = object_none = object_cut = sprite_seen = sprite_cut = 0; memset(stage_t, 0, sizeof stage_t); memset(stage_n, 0, sizeof stage_n); memset(stage_max, 0, sizeof stage_max);
 }
 // What the system lends us, with its limits: a console refuses when one of them is used up, an emulator does not
@@ -396,7 +420,7 @@ void sys_report(void) {
 }
 static void stats(uint32_t now) {
     if (now - stat_ms >= 5000) {
-        static uint32_t turn0; uint32_t turn = g_heap_now ? rd32(GA(0x88571cu)) : 0;
+        static uint32_t turn0, turn_was; uint32_t turn = g_heap_now ? rd32(GA(0x88571cu)) : 0;
         { static u64 rt0; static uint32_t my0; u64 rt = osGetTime(); if (rt0 && now - my0 > 60000) { fprintf(stderr, "[clock] %lu ms by the console's clock, %lu by ours\n", (unsigned long)(rt - rt0), (unsigned long)(now - my0)); rt0 = 0; } if (!rt0) { rt0 = rt; my0 = now; } }
         fprintf(stderr, "[%lu s] %lu frames in %lu ms, %lu turns, sky %lu, triangles %lu, present %lu us (panel %lu, most %lu), guest heap %lu KB (peak %lu), app used %lu KB\n",
                 (unsigned long)(now - g_start_ms) / 1000, (unsigned long)stat_frames, (unsigned long)(now - stat_ms), (unsigned long)(turn - turn0),
@@ -411,6 +435,7 @@ static void stats(uint32_t now) {
         fflush(stderr);
         void gil_report(uint32_t); gil_report(stat_frames);
         sys_report();
+        if (turn > turn_was) { void mem_settle(void); mem_settle(); } turn_was = turn;
         uint32_t heap_left(void); fprintf(stderr, "[mem] %lu KB of the heap left, linear %lu KB\n", (unsigned long)heap_left() >> 10, (unsigned long)linearSpaceFree() >> 10);
         { extern uint32_t g_io[5]; if (g_io[1] + g_io[3] > 20000) fprintf(stderr, "[file] %lu reads, %lu KB, %lu ms; %lu opened, %lu ms\n", (unsigned long)g_io[0], (unsigned long)g_io[2] >> 10, (unsigned long)g_io[1] / 1000, (unsigned long)g_io[4], (unsigned long)g_io[3] / 1000); memset(g_io, 0, sizeof g_io); }
         stat_ms = now; stat_frames = 0; conv_us = 0; panel_us = panel_max = 0; part_us[0] = part_us[1] = 0;
@@ -435,6 +460,7 @@ void plat_present(const uint8_t *pix, int w, int h, int pitch, const uint32_t *p
     if (shot) { last_shot = now; dump_screen(GFX_TOP, "shot"); if (gfxIs3D()) dump_screen(GFX_TOP, "rgt"); dump_screen(GFX_BOTTOM, "bot"); }
     if (show_fps && w == 400) { draw_fps((uint16_t *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL)); if (gfxIs3D()) draw_fps((uint16_t *)gfxGetFramebuffer(GFX_TOP, GFX_RIGHT, NULL, NULL)); }
     if (!skip_top) show_top();
+    last_flat = 1;
     panel_frame(w);
     g_frame_sp = (uint32_t)__builtin_frame_address(0); nframes++; g_frames = nframes; stat_frames++; tri_frame();
     conv_us += (uint32_t)((mach_absolute_time() - t0) / 1000);
@@ -448,18 +474,26 @@ void plat_present(const uint8_t *pix, int w, int h, int pitch, const uint32_t *p
 // A frame of the 3D card: the GPU draws the top screen, pix is what the CPU put over the scene
 // no more pictures than the screen can show: the time goes to the game's other threads, or nowhere
 // Missions: 24, the original's own limit. An ordinary 3DS needs about 30 ms for a picture, so 42 are kept evenly, where "as many as possible" jumped between 15 and 35. limit60.txt: 60 again
+int g_behind;              // the last picture came too late: what can wait does (the bottom screen, up to two pictures)
 volatile int g_idle;       // the game sleeps until its next picture: the best time for the sound (feeder in sound3ds.c)
 static void pace(int mission) {
     static int fast = -1; if (fast < 0) fast = access(DIR3 "/nolimit.txt", F_OK) == 0;
     static int sixty = -1; if (sixty < 0) sixty = access(DIR3 "/limit60.txt", F_OK) == 0;
-    static uint64_t next; const uint64_t each = mission && !sixty ? 268111856ull / 24 : 4481136; uint64_t t = svcGetSystemTick(); if (fast) return;
-    if (t >= next) { next = t - next > (mission && !sixty ? each / 2 : each / 8) ? t + each : next + each; return; }      // late: not made up for, or two would come close together
+#ifdef BENCH
+    extern int g_bench_fps; const int per = g_bench_fps ? g_bench_fps : 24;
+#else
+    const int per = 24;
+#endif
+    static uint64_t next; const uint64_t each = mission && !sixty ? 268111856ull / per : g_set[SET_SAVER] && !sixty ? 268111856ull / 30 : 4481136; uint64_t t = svcGetSystemTick(); if (fast) return;
+    g_behind = mission && !sixty && t > next + each / 8;
+    if (t >= next) { if (mission && !sixty) { next += each; if (t > next && t - next > each) next = t - each; } else next = t - next > each / 8 ? t + each : next + each; return; }      // late: made up for by the next picture, up to a whole one (every other picture has a turn of the game to do and takes 15 ms more)
     { extern int g_pacing; g_pacing = 1; } g_idle = 1; { extern LightEvent snd_go; extern int snd_goes; if (snd_goes) LightEvent_Signal(&snd_go); } gil_unlock(); svcSleepThread((s64)((next - t) * 1000000000ull / 268111856ull)); g_idle = 0; gil_lock(); { extern int g_pacing; g_pacing = 0; } next += each;
 }
+void plat_menu_pace(void) { if (last_flat) pace(0); }      // pages without the 3D card; the others are kept even in present_gpu
 static void present_gpu(uint16_t *pix, int w, int h, int pitch); static int shown_now;      // the cursor's pictures are left out, they are none
 void plat_present_gpu(uint16_t *pix, int w, int h, int pitch) { int o = stage(ST_SHOW); shown_now = 0; present_gpu(pix, w, h, pitch); stage(o); if (w == 400 && shown_now) frame_rec(); }
 static void present_gpu(uint16_t *pix, int w, int h, int pitch) {
-    { int slow_on(void); void slow(uint32_t us); if (slow_on() && w == 400) slow(16000); }
+    { int slow_on(void); void slow(uint32_t us); extern unsigned slow_pc; if (slow_on() && w == 400) slow(1600000 / slow_pc); }
 #ifdef PROF
     uint32_t part = prof_cur; prof_cur = GA(0) + 2;
 #endif
@@ -471,7 +505,7 @@ static void present_gpu(uint16_t *pix, int w, int h, int pitch) {
         draw_fps(b); for (int x = 330; x < 398; x++) for (int y = 2; y < 16; y++) { uint32_t c = b[x * 240 + 239 - y]; pix[y * pitch / 2 + x] = (uint16_t)(c & ~1u); }
     }
     if (!gpu_overlay(pix, w, h)) return;                          // the cursor's thread, in the middle of a scene
-    shown_now = 1; pace(w == 400);
+    shown_now = 1; last_flat = 0; pace(w == 400);
     extern int g_spy; g_spy = shot_every != 0;
     uint32_t now = now_ms(); if (shot_every && now - last_shot >= shot_every) { void gpu_sync(void); gpu_sync(); plat_movie_shot(); void gpu_spy_out(void), log_sync(void); log_sync(); gpu_spy_out(); fprintf(stderr, "[shot] %lu\n", (unsigned long)now); dump_screen(GFX_BOTTOM, "bot"); }
     panel_frame(w);
@@ -563,6 +597,7 @@ static void panel_out(int x0, int x1, int y0, int y1) {
 static void panel_show_note(void) { if (panel_ok) { panel_note("Goodbye", "SENDING THE REPORT TO THE PC, A FEW SECONDS"); panel_out(0, 320, 0, 240); } }
 // keys that are held for the orders: 1 Shift, 2 Ctrl, 4 Alt
 static volatile int mods;
+static int with; static uint32_t with_t; static volatile int turning;      // keys held for an order; L or R meanwhile
 void panel_mods(int m) {
     static const uint8_t k[3][2] = {{0x2A, 0x10}, {0x1D, 0x11}, {0x38, 0x12}}; int was = mods; mods = m;
     for (int i = 0; i < 3; i++) if ((was ^ m) >> i & 1) ev(EV_KEY, k[i][0], k[i][1], m >> i & 1);
@@ -578,6 +613,7 @@ static void panel_frame(int w) {             // in the game's thread, after its 
     static int tried;
     if (!tried) { tried = 1; char p[1100]; snprintf(p, sizeof p, "%s/data", g_root); panel_ok = panel_load(p); if (!panel_ok) fprintf(stderr, "no graphics for the bottom screen in %s\n", p); }
     { static int kept = -1; if (kept < 0) kept = show_fps = access(FPS_FILE, F_OK) == 0; else if (kept != show_fps) { kept = show_fps; if (kept) { FILE *f = fopen(FPS_FILE, "w"); if (f) fclose(f); } else remove(FPS_FILE); } }
+    { static uint32_t t0; uint32_t t = now_ms(), d = t - t0; t0 = t; if (turning && d < 200) panel_turn(turning * (int)(d * 3 / 4)); }
     if (!panel_ok) return;
     in_mission = w == 400 && G8(0x877598u) == 2;
     { void names_3ds(void); names_3ds(); }
@@ -587,7 +623,14 @@ static void panel_frame(int w) {             // in the game's thread, after its 
     uint64_t t0 = mach_absolute_time();
     while (uih != uit) { __typeof__(uiq[0]) q = uiq[uih]; uih = (uih + 1) % 16; panel_action(q.h, q.x, q.y, q.down, q.held); }      // taken out first: what it does may draw a frame
     int r[4];
-    if (panel_update(in_mission, now_ms(), r)) panel_out(r[0], r[2], r[1], r[3]);
+    static int put_off; if (in_mission && g_behind && put_off < 2) put_off++; else { put_off = 0; if (panel_update(in_mission, now_ms(), r)) panel_out(r[0], r[2], r[1], r[3]); }
+    { void auto_tick(CPU *R, int mission); auto_tick(cpu_current(), in_mission); }
+#ifdef BENCH
+    { void bench_tick(int); bench_tick(in_mission); }
+#endif
+#ifdef MKB
+    if (in_mission) { void bench_heal(void); bench_heal(); }
+#endif
     uint32_t us = (uint32_t)((mach_absolute_time() - t0) / 1000); panel_us += us; if (us > panel_max) panel_max = us;
 }
 
@@ -607,6 +650,13 @@ static const struct { u32 k; uint8_t type, a, b; } keys[] = {
 void nav_state(int *s) { s[0] = (evt - evh) & 63; s[1] = named; s[2] = naming_len; s[3] = uit - uih; }
 static int nav_on(void); static volatile int nav_dir, nav_keys, help_cmd, help_base;      // help_base: opened with B on something, so B on that page closes it
 #endif
+// A click with what the order needs (Shift, Ctrl, Alt): only as long as the button is down
+static void left_button(int a) {
+    int m = a && in_mission ? panel_order_mods() : 0;
+    if (a && with && with != m) { with = 0; panel_mods(0); }
+    if (a && m && !mods) { with = m; panel_mods(m); svcSleepThread(120000000); }      // the game has to see the keys before the click, else the first point of a patrol is a plain walk
+    ev(EV_MOUSE, 0, 0, a); if (!a) { if (in_mission) panel_clicked(); with_t = now_ms(); }
+}
 static void input_thread(void *arg) {
     (void)arg;
     int on = -1, kind = 0, px = 0, py = 0, moved = 0, drag = 0, was = 0, sent = 0; uint32_t t_down = 0, t_tap = 0;
@@ -618,6 +668,8 @@ static void input_thread(void *arg) {
         hidScanInput();
         u32 held = hidKeysHeld() & 0xFFFFFF; circlePosition cp; hidCircleRead(&cp);
         if (fake_kt) { if ((int32_t)(fake_kt - now) > 0) { held |= fake_keys; cp.dx = (s16)fake_sx; cp.dy = (s16)fake_sy; } else fake_kt = 0; }
+        { int light_input(int touched, int other, int may), panel_needed(void);      // Y changes the page on that screen; with a page or a question there it stays on
+            if (light_input((held & KEY_TOUCH) || fake_on, (held & KEY_Y) != 0, in_mission && !panel_needed())) { held &= ~(u32)KEY_TOUCH; fake_on = 0; } }
         if (panel_sheet(0)) { static u32 b0; u32 b = held & ~(u32)KEY_TOUCH; if (b & ~b0 & 0xfff) { panel_sheet(1); shut = 0xfff; } b0 = b; }      // the page about the buttons: any of them closes it
         if (shut) { shut &= held; held &= ~shut; }
         // SELECT is a modifier: with Y it shows or hides the frame counter; alone it opens the world view when released
@@ -666,15 +718,18 @@ static void input_thread(void *arg) {
 #endif
             if (keys[i].k == KEY_X && in_mission && panel_flyby()) { if (a) ui(panel_skip_part(), 0, 0, 0, 0); continue; }
             if (keys[i].k == KEY_X && in_mission && a && panel_plan()) { panel_key(0x39, 0x20); continue; }      // turn the plan of a building
+            if (with && a && keys[i].k & (KEY_L | KEY_R)) continue;      // with Ctrl the game would move the map: panel_turn does it
             if (keys[i].a == 0x1D && keys[i].type == EV_KEY && mods & 2) continue;                      // Ctrl is held for an order
-            ev(keys[i].type, keys[i].a, keys[i].b, a);
-            if (keys[i].type == EV_MOUSE && !a && !keys[i].a && !sel_shift) panel_clicked();
+            static int off_b; if (keys[i].k == KEY_B && in_mission && !sel_shift) { if (a && panel_order_off()) { off_b = 1; continue; } if (!a && off_b) { off_b = 0; continue; } }      // B ends the order and lets go of nobody
+            if (keys[i].type == EV_MOUSE && !keys[i].a && !sel_shift) left_button(a); else ev(keys[i].type, keys[i].a, keys[i].b, a);
         }
         if (sel_shift && !(held & (KEY_A | KEY_B))) { sel_shift = 0; panel_mods(0); }
         for (size_t i = 0; i < sizeof sel_keys / sizeof sel_keys[0]; i++) {
             int a = (with_sel & sel_keys[i].k) != 0, b = (sprev & sel_keys[i].k) != 0;
             if (a != b) ev(sel_keys[i].type, sel_keys[i].a, sel_keys[i].b, a);
         }
+        if (with && !(held & KEY_A) && !panel_order_goes_on() && now_ms() - with_t > 700) { with = 0; panel_mods(0); }      // a moment after the last click, the game still looks at them
+        turning = with && in_mission ? !!(held & KEY_L) - !!(held & KEY_R) : 0;
         if (held & ~prev & KEY_Y) panel_tab_next();
         prev = held; sprev = with_sel;
         // the stick moves the cursor: slowly when tilted a little, a whole screen in about a second when tilted fully
@@ -696,12 +751,12 @@ static void input_thread(void *arg) {
         if (touch && !was) {
             moved = 0; sent = 0; t_down = now; px = x0 = x; py = y0 = y; slide = panel_slides(x, y); on = panel_hit(x, y); if (space && on == panel_click_part()) { panel_go_on(); on = -1; } kind = on < 0 ? PK_TAP : panel_kind(on);
             if (on < 0) ;
-            else if (kind == PK_PAD) { if (t_tap && now - t_tap < 300) { drag = 1; ev(EV_MOUSE, 0, 0, 1); } }   // tap, then touch again: the button is held
-            else { panel_press(on); if (kind == PK_TAP) ui(on, x, y, 1, 0); else ev(EV_MOUSE, kind == PK_RIGHT, 0, 1); }
+            else if (kind == PK_PAD) { if (t_tap && now - t_tap < 300) { drag = 1; left_button(1); } }   // tap, then touch again: the button is held
+            else { panel_press(on); if (kind == PK_TAP) ui(on, x, y, 1, 0); else if (kind == PK_RIGHT) ev(EV_MOUSE, 1, 0, 1); else left_button(1); }
         } else if (touch && kind == PK_TAP && on >= 0 && panel_map(on)) {      // the map is pulled along
             if (abs(x - x0) + abs(y - y0) > 5) moved = 9;
             if (moved && now - t_tap > 60 && (x != px || y != py)) { t_tap = now; px = x; py = y; sent = 1; ui(on, x - x0, y - y0, 0, 1); }
-        } else if (touch && slide && !sent && (abs(x - x0) + abs(y - y0) > 6 || slide == 2)) {   // over the cards: a trackpad
+        } else if (touch && slide && !sent && (abs(x - x0) + abs(y - y0) > 11 || slide == 2)) {   // over the cards: a trackpad
             if (slide == 1) { slide = 2; if (kind == PK_TAP) { panel_press(-1); on = -1; } px = x; py = y; }
             int dx = x - px, dy = y - py; float k = (float)tex_w / 320 * (abs(dx) + abs(dy) > 5 ? 1.8f : 1.1f);
             LightLock_Lock(&in_lk); acc_x += (float)dx * k; acc_y += (float)dy * k; LightLock_Unlock(&in_lk);
@@ -716,12 +771,12 @@ static void input_thread(void *arg) {
             }
         } else if (touch && on >= 0 && kind == PK_TAP) {
             if (panel_hit(x, y) != on) { panel_press(-1); on = -1; }            // slid off: nothing happens
-            else if (!sent && panel_holds(on) && now - t_down > 500) { sent = 1; panel_press(-1); ui(on, x, y, 0, 1); }
+            else if (!sent && panel_holds(on) && now - t_down > 400) { sent = 1; panel_press(-1); ui(on, x, y, 0, 1); }
         } else if (!touch && was && on >= 0) {
             if (kind == PK_TAP) { panel_press(-1); if (!sent) ui(on, x, y, 0, 0); }
-            else if (kind != PK_PAD) { panel_press(-1); ev(EV_MOUSE, kind == PK_RIGHT, 0, 0); if (kind == PK_LEFT) panel_clicked(); }
-            else if (drag) { drag = 0; t_tap = 0; ev(EV_MOUSE, 0, 0, 0); }
-            else if (moved <= 4 && now - t_down < 300) { ev(EV_MOUSE, 0, 0, 1); ev(EV_MOUSE, 0, 0, 0); t_tap = now; }
+            else if (kind != PK_PAD) { panel_press(-1); if (kind == PK_RIGHT) ev(EV_MOUSE, 1, 0, 0); else left_button(0); }
+            else if (drag) { drag = 0; t_tap = 0; left_button(0); }
+            else if (moved <= 4 && now - t_down < 300) { left_button(1); left_button(0); t_tap = now; }
             else t_tap = 0;
         }
         was = touch;
@@ -743,11 +798,20 @@ static void script_load(void) {
         else if (!f || !fgets(line, sizeof line, f)) break;
         unsigned long t; int a = 0, b = 0;
         if (sscanf(line, "%lu %15s %i %i", &t, k, &a, &b) < 2) continue;
-        int kind = !strcmp(k, "key") ? 1 : !strcmp(k, "click") ? 2 : !strcmp(k, "rclick") ? 3 : !strcmp(k, "shots") ? 4 : !strcmp(k, "mission") ? 6 : !strcmp(k, "touch") ? 7 : !strcmp(k, "drag") ? 8 : !strcmp(k, "memdump") ? 9 : !strcmp(k, "hold") ? 10 : !strcmp(k, "stick") ? 11 : !strcmp(k, "or") ? 12 : !strcmp(k, "at") ? 13 : !strcmp(k, "kill") ? 14 : !strcmp(k, "press") ? 15 : 5;
+        int kind = !strcmp(k, "key") ? 1 : !strcmp(k, "click") ? 2 : !strcmp(k, "rclick") ? 3 : !strcmp(k, "shots") ? 4 : !strcmp(k, "mission") ? 6 : !strcmp(k, "touch") ? 7 : !strcmp(k, "drag") ? 8 : !strcmp(k, "memdump") ? 9 : !strcmp(k, "hold") ? 10 : !strcmp(k, "stick") ? 11 : !strcmp(k, "or") ? 12 : !strcmp(k, "at") ? 13 : !strcmp(k, "kill") ? 14 : !strcmp(k, "press") ? 15 : !strcmp(k, "set") ? 16 : 5;
         script[nscript].t = t; script[nscript].kind = kind; script[nscript].a = a; script[nscript++].b = b;
     }
     if (f) fclose(f);
 }
+#ifdef BENCH
+static uint32_t script_now;
+void script_run(const char *s) {          // lines as above, their times from now on
+    nscript = iscript = 0; char k[16]; unsigned long t; int n;
+    static int shots = -1; if (shots < 0) shots = !access(DIR3 "/benchshots.txt", F_OK); if (shots) shot_every = 4000;      // asked once: the card takes 40 ms, and that was one lost picture for every move of the view (2026-12-29)
+    while (*s && nscript < 120) { int a = 0, b = 0; if (sscanf(s, "%lu %15s %i %i%n", &t, k, &a, &b, &n) < 4) break; s += n; while (*s == '\n') s++;
+        script[nscript].t = script_now + t; script[nscript].kind = !strcmp(k, "key") ? 1 : !strcmp(k, "click") ? 2 : !strcmp(k, "touch") ? 7 : 10; script[nscript].a = a; script[nscript++].b = b; }
+}
+#endif
 
 // The game applies movement only at the end of an input batch, so a press follows the move by PRESS_MS
 // and is held for at least HOLD_MS.
@@ -778,23 +842,27 @@ int menu_saves(MenuSaves *v) {
     for (int i = 0; i < 10; i++) if (sv_hot[i][0] && y >= sv_hot[i][1] - 9 && y <= sv_hot[i][1] + 9 && (i < 8 ? x < tex_w / 2 : abs(x - sv_hot[i][0]) < 60)) v->over = i;
     return 1;
 }
+static int sv_ok, sv_ok_sel, sv_ok_clicked; static uint32_t sv_ok_t;      // loading: which try, of which row, since when the cursor is there
 static void sv_click(int i) { if (!sv_hot[i][0]) return; vmove(sv_hot[i][0], sv_hot[i][1]); move_t = now_ms(); move_f = nframes; ev(EV_MOUSE, 0, 0, 1); ev(EV_MOUSE, 0, 0, 0); }
 void menu_saves_press(int i) {
     fprintf(stderr, "[saves] press %d, saving %d chosen %d can %d\n", i, sv_page.saving, sv_page.sel, sv_page.can);
     if (i == 9) { ev(EV_KEY, 0x01, 0x1B, 1); ev(EV_KEY, 0x01, 0x1B, 0); return; }
-    if (i == 8) { if (sv_page.can) sv_click(8); return; }
+    if (i == 7 && sv_page.saving && g_set[SET_AUTO]) return;      // the place of the automatic one
+    if (i == 8) { if (sv_page.can) { if (sv_page.saving) sv_click(8); else { sv_ok = 1; sv_ok_sel = sv_page.sel; sv_ok_t = 0; } } return; }
+    sv_ok = 0;
     if (sv_page.saving && sv_page.sel == i) return;
     sv_want = sv_goal = i; sv_tries = 0; if (sv_page.saving && sv_page.sel >= 0) sv_click(9);       // another place: first out of this one (9 is Cancel here)
 }
 const char *own_text(const char *en);      // names3ds.c
 static uint32_t t_click;
 static int sv_look(uint32_t p, uint32_t e, int mission_) {      // is it that page?
-    static const int gx[2] = {86, -34}, gy[2] = {165, 85}; int m = mission_ != 0, rows = 0, big = 0, head = 0, at[4][2]; uint32_t row[9] = {0};
+    static const int gx[2] = {86, -34}, gy[2] = {165, 85}; int m = mission_ != 0, rows = 0, big = 0, head = 0, at[4][2], okw = 0; uint32_t row[9] = {0};
     MenuSaves g; memset(&g, 0, sizeof g); g.sel = -1;
     for (uint32_t q = p; q + 8 < e; ) {
         int x = (int16_t)rd16(q), y = (int16_t)rd16(q + 2), st = rd8(q + 4), c = rd16(q + 7); uint32_t t = q + 7; for (q = t; rd16(q); q += 2) ; q += 2;
         if (st == 8) head = c; int i = (y - gy[m]) / 20;
         if ((st == 1 || st == 2) && x == gx[m] && y >= gy[m] && (y - gy[m]) % 20 == 0 && i < 9) { row[i] = t; rows++; if (st == 2 && i < 8) g.sel = i; }
+        if ((st == 6 || st == 7) && !big) { uint32_t f = rd32(GA(0x81d5b08u - 0x7c00000u) + 48u * (uint32_t)st + 32), gl = f ? rd32(f + 12) : 0, ng = f ? rd32(f + 16) : 0; for (; rd16(t); t += 2) { uint32_t c = rd16(t) < 32 ? 0 : rd16(t) - 32u; if (gl && c < ng) okw += rd16(gl + 8 * c + 4); } }
         if ((st == 6 || st == 7) && big < 4) { at[big][0] = x; at[big++][1] = y; }
     }
     if (rows < 6 || !head || !big) return 0;
@@ -816,6 +884,23 @@ static int sv_look(uint32_t p, uint32_t e, int mission_) {      // is it that pa
             if (++sv_tries > 4) { sv_goal = -1; if (open) { ev(EV_KEY, 0x01, 0x1B, 1); ev(EV_KEY, 0x01, 0x1B, 0); } } else { sv_want = sv_goal; t_click = nframes; if (open) sv_click(9); }
         }
     }
+    // In a mission OK lies half over the sixth row, and that one takes the click: another game was chosen and none loaded. So there it is
+    // Enter, and what comes of it is looked at: still here after a while means the row again and then another way (the right end, the middle).
+    if (nframes - (uint32_t)sv_seen > 3) { sv_ok = 0; sv_want = sv_goal = -1; }      // a page opened anew: nothing from the last one goes on by itself
+    if (sv_ok && sv_goal < 0 && sv_want < 0 && evh == evt) {
+        int way = sv_ok - 1; if (m) way = 2 - way;      // 0: the middle, 1: the right end, 2: Enter
+#ifdef SLOWTEST
+        if (m && !access(DIR3 "/svright.txt", F_OK)) way = 1;
+#endif
+        int x = way == 1 ? at[0][0] + okw - 5 : sv_hot[8][0];
+        if (g.saving || big < 2 || sv_ok > 3 || (!sv_ok_t && g.sel != sv_ok_sel)) { fprintf(stderr, "[saves] gave up loading %d, %d marked\n", sv_ok_sel, g.sel); sv_ok = 0; }
+        else if (!sv_ok_t) { vmove(x, sv_hot[8][1]); sv_ok_t = nframes | 1; sv_ok_clicked = 0; }
+        else if (!sv_ok_clicked && nframes - sv_ok_t > 5) {
+            sv_ok_clicked = 1; fprintf(stderr, "[saves] load %d (%d marked), way %d, x %d\n", sv_ok_sel, g.sel, way, x);
+            if (g.sel != sv_ok_sel) ; else if (way == 2) { ev(EV_KEY, 0x1C, 0x0D, 1); ev(EV_KEY, 0x1C, 0x0D, 0); } else { move_t = now_ms(); move_f = nframes; ev(EV_MOUSE, 0, 0, 1); ev(EV_MOUSE, 0, 0, 0); }
+        } else if (nframes - sv_ok_t > 40) { sv_ok++; sv_ok_t = 0; if (g.sel != sv_ok_sel) { sv_want = sv_goal = sv_ok_sel; sv_tries = 0; } }
+    }
+    if (sv_ok) { g.can = 0; g.sel = sv_ok_sel; }
     if (sv_goal >= 0) { g.can = 0; g.sel = sv_goal; }
     sv_page = g; sv_seen = (int)nframes; return 1;
 }
@@ -847,7 +932,7 @@ void menu_items(CPU *R, void (*orig)(CPU *)) {
             if (gl && g < ng) { w += rd16(gl + 8 * g + 4); if (rd16(gl + 8 * g + 6) > hh) hh = rd16(gl + 8 * g + 6); }
         }
         q += 2; t[k] = 0;
-        if (st == 3 && !strncmp(t, "Version ", 8)) { static const char own[] = "Nintendo 3DS version 0.2"; int j = 0; uint32_t c = q0 + 7;
+        if (st == 3 && !strncmp(t, "Version ", 8)) { static const char own[] = "Nintendo 3DS version " VERSION_TEXT; int j = 0; uint32_t c = q0 + 7;
             if (q == e) {       // the last one: what is left of its room takes "3DS", beside the title
                 for (; own[j]; c += 2) wr16(c, (uint8_t)own[j++]); wr16(c, 0); c += 2;
                 wr16(c, 474); wr16(c + 2, 88); wr8(c + 4, 8); wr8(c + 5, rd8(q0 + 5)); wr8(c + 6, 1); c += 7; for (const char *k3 = "3DS"; *k3; c += 2) wr16(c, (uint8_t)*k3++); wr16(c, 0); DW(0x8669058u, e = q = c + 2);
@@ -869,7 +954,7 @@ void menu_items(CPU *R, void (*orig)(CPU *)) {
         if (sv_goal >= 0) ;                                     // not sure yet that it is the right one
         else if (edit >= 0 && !named && len) { if (evh == evt) for (int i = 0; i < (len < 6 ? len : 6); i++) panel_key(0x0E, 8); }   // the old name first; some get lost, so until it is gone
         else if (edit >= 0 && !named && nframes - busy > 20) {       // the last of them has been seen
-            named = 1; nav_dir = 0; time_t now = time(NULL); struct tm *tm = localtime(&now); char name[32]; strftime(name, sizeof name, "%d %b %H.%M", tm); if (polish()) { static const char *const mon[] = {"sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paz", "lis", "gru"}; memcpy(name + 3, mon[tm->tm_mon % 12], 3); }
+            named = 1; nav_dir = 0; char name[32]; void save_stamp(char *o, size_t n); save_stamp(name, sizeof name);
             for (char *c = name; *c; c++) {                 // as keys: the game takes no text messages here
                 static const char rows3[3][12] = {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"}; static const uint8_t base[3] = {0x10, 0x1E, 0x2C}; int C = *c >= 'a' && *c <= 'z' ? *c - 32 : *c, dik = 0;
                 if (C == '0') dik = 0x0B; else if (C > '0' && C <= '9') dik = 2 + C - '1'; else if (C == ' ') dik = 0x39; else if (C == '.') { panel_key(0x34, 0xBE); continue; }
@@ -910,6 +995,7 @@ void menu_items(CPU *R, void (*orig)(CPU *)) {
     memcpy(PTR(p), keep, e0 - p); if (saves && DV(0x8669058u) == e) DW(0x8669058u, e0);
 }
 static int nav_on(void) { return nav_n > 0 && nframes - nav_seen < 3; }
+int plat_menu_open(void) { return nav_on() || (sv_seen && nframes - (uint32_t)sv_seen <= 3); }
 static void nav_step(int d) {                        // 1 up, 2 down, 3 left, 4 right, 5 the first one; in the game's thread
     int cx = g_mouse_x, cy = g_mouse_y, best = -1, bs = 1 << 30, wrap = -1, ws = 1 << 30;
     for (int i = 0; i < nav_n; i++) {
@@ -1023,14 +1109,32 @@ static void drain(void) {
 
 int plat_skip(void) { movie_hit = 0; in_movie = 1; gil_lock(); plat_pump(); gil_unlock(); in_movie = 0; return movie_hit; }
 
+// HOME (and the closed lid) waits until a saved game is on the card, the game goes on meanwhile: pressed in the middle of one, the card stood still for
+// the HOME menu and for us, the console hung and the save was lost (2026-12-27). Not for ever, should the card never answer. Only the main thread may do
+// this, and it has a clock of its own: the cursor's thread was nearly always first at the one in plat_pump
+static void apt_turn(uint32_t now) {
+    static uint32_t last, t_hold; static int held; int save_busy(void); u32 tid; if (now - last < 8) return;
+    svcGetThreadId(&tid, CUR_THREAD_HANDLE); if (tid != main_tid) return; last = now;
+#ifdef SLOWTEST
+    static uint32_t dn, dh, dt, gap, was; if (was && now - was > gap) gap = now - was; was = now; dn++; dh += save_busy(); if (now - dt > 3000) { fprintf(stderr, "[turn] %lu calls, %lu saving, longest gap %lu, HOME waits %d\n", (unsigned long)dn, (unsigned long)dh, (unsigned long)gap, g_home_waits); dt = now; dn = dh = gap = 0; }
+#endif
+    int hold = save_busy() && !aptShouldClose(); if (hold && !held) t_hold = now; held = hold;
+    if (hold && now - t_hold > 60000) hold = 0;
+    if (hold && aptShouldJumpToHome()) g_home_waits = 1;
+#ifdef SLOWTEST
+    static int ht = -1; if (ht < 0) ht = !access(DIR3 "/hometest.txt", F_OK); if (ht && hold && now - t_hold > 500) g_home_waits = 1;      // the emulator has no HOME menu: as if it was pressed half a second into a save
+#endif
+    if (hold) return;
+    if (g_home_waits) { g_home_waits = 0; fprintf(stderr, "[apt] HOME waited for a saved game, let go %lu ms after its start, still saving %d\n", (unsigned long)(now - t_hold), save_busy()); }
+    if (!aptMainLoop()) plat_quit(0);
+}
 void plat_pump(void) {
     static uint32_t last;
     uint32_t now = now_ms();
+    apt_turn(now);
     if (now - last < 8) return;
     last = now;
     step = 1;
-    u32 tid; svcGetThreadId(&tid, CUR_THREAD_HANDLE);
-    if (tid == main_tid && !aptMainLoop()) plat_quit(0);
     step = 2;
     void game_patch(void); game_patch();
     if (nscript < 0) script_load();
@@ -1038,6 +1142,9 @@ void plat_pump(void) {
     static uint32_t s_ms, s_last, s_frame, s_seen; uint32_t t; if (nframes != s_frame) { s_frame = nframes; s_seen = now; }
     if (!s_last) s_ms = now - g_start_ms; else if (nframes < 30 || in_movie || now - s_seen < 150) s_ms += now - s_last;
     s_last = now; t = s_ms;
+#ifdef BENCH
+    script_now = s_ms;
+#endif
     while (iscript < nscript && script[iscript].t <= t) {
         int a = script[iscript].a, b = script[iscript].b;
         switch (script[iscript++].kind) {
@@ -1060,6 +1167,7 @@ void plat_pump(void) {
         }
         case 10: fake_keys = (u32)a; fake_kt = now + (uint32_t)b; break;
         case 11: fake_keys = 0; fake_sx = a; fake_sy = b; fake_kt = now + 400; break;
+        case 16: wr8((uint32_t)a + 0x7c00000u, (uint8_t)b); break;
         case 12: wr32((uint32_t)a + 0x7c00000u, rd32((uint32_t)a + 0x7c00000u) | (uint32_t)b); break;       // a flag of the game, by its address in D3DPopTB.exe
         case 14: {   // a tribe's people and buildings die: how a map really ends
             int n = 0; for (uint32_t i = 1; i <= 2000; i++) { uint32_t o = rd32(GA(0x878928u) + 4 * i); if (!o || rd8(o + 0x2f) != (uint32_t)a || (rd8(o + 0x2a) != 1 && rd8(o + 0x2a) != 2) || rd8(o + 0xc) & 1) continue;

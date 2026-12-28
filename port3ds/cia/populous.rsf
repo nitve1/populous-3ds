@@ -117,6 +117,7 @@ AccessControlInfo:
     ReplyAndReceive3: 77
     ReplyAndReceive4: 78
     ReplyAndReceive: 79
+    FlushProcessDataCache: 84
   ServiceAccessControl:
    - APT:U
    - APT:A
@@ -130,6 +131,7 @@ AccessControlInfo:
    - gsp::Lcd
    - hid:USER
    - ir:rst
+   - mcu::HWC
    - ndm:u
    - ptm:u
    - soc:U

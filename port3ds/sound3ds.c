@@ -33,6 +33,7 @@ static ndspWaveBuf wb[VOICES][NBUF];
 static LightLock lk;
 static float l_pos[3], l_front[3] = {0, 0, 1}, l_top[3] = {0, 1, 0};
 static float d_min = 1, d_max = 200, d_scale = 1;
+static uint32_t st_never, st_long; static uint32_t t_play[NCH];      // stopped before their first block; ms of the longest wait for one
 static uint32_t st_play, st_novoice, st_cb, st_under;
 
 // with sounddump.txt on the card: every block given to the DSP goes to sound.raw as {ms, channel, rate, format,
@@ -90,6 +91,7 @@ static void mix(Chan *c) {
 }
 
 static void stop(Chan *c) {   // lk held
+    if (c->playing && c->w.stream && !c->fed) st_never++;
     c->gen++; c->fed = c->held = c->put_off = 0;
     c->playing = 0;
     if (c->voice >= 0) { ndspChnWaveBufClear(c->voice); voice_used[c->voice] = 0; c->voice = -1; }
@@ -122,9 +124,21 @@ static uint32_t pull(Chan *c, u8 *dst, uint32_t want) {
 
 // Feeds the DSP. Guest code (stream blocks, end notifications) is only called with the GIL and without lk.
 extern volatile int g_quit;
-void sf_close(void); int sound_waits(int ch, int fresh); extern int snd_chan; extern uint32_t g_sf[4];
+void sf_close(void); int sound_waits(int ch, int fresh); extern int snd_chan; extern uint32_t g_sf[5];
 void snd_quit(void) { sf_close(); if (ready == 1) ndspExit(); }
 extern volatile int g_idle; volatile uint32_t snd_busy; LightEvent snd_go; int snd_goes;      // the game goes to sleep now
+#ifdef BENCH
+// The user heard all sound go away once, while everything was fed as it should be. So the DSP's own mix is listened to: how long it was silent
+// (libctru's ndspSetCapture does nothing at all.) Number 6 of the DSP's shared areas is the finished mix: 160 pairs, in two banks
+extern void *ndspVars[16][2]; static uint32_t ear_got, ear_most, ear_peak, ear_drop, ear_t, ear_said;
+static void ear_listen(uint32_t now, int playing) {
+    uint32_t top = 0; for (int b = 0; b < 2; b++) { const volatile s16 *s = ndspVars[6][b]; if (!s) return; for (int i = 0; i < 320; i += 7) { int v = s[i]; if (v < 0) v = -v; if ((uint32_t)v > top) top = (uint32_t)v; } }
+    ear_got++; if (top > ear_peak) ear_peak = top; if (!ear_t) ear_t = now;
+    if (top < 24 && playing) { uint32_t q = now - ear_t; if (q > ear_most) ear_most = q; if (q > 300 && !ear_said) { ear_said = 1; fprintf(stderr, "[ear] silent since %lu ms, %d channels play, dropped %lu\n", (unsigned long)ear_t, playing, (unsigned long)ndspGetDroppedFrames()); } }
+    else { if (ear_said) fprintf(stderr, "[ear] sound again at %lu ms, after %lu\n", (unsigned long)now, (unsigned long)(now - ear_t)); ear_said = 0; ear_t = now; }
+}
+static void ear_say(void) { uint32_t d = ndspGetDroppedFrames(); fprintf(stderr, "[ear] listened %lu times, loudest %lu, longest silence %lu ms; the DSP's frames dropped %lu of %lu\n", (unsigned long)ear_got, (unsigned long)ear_peak, (unsigned long)ear_most, (unsigned long)(d - ear_drop), (unsigned long)ndspGetFrameCount()); ear_drop = d; ear_got = ear_peak = ear_most = 0; }
+#endif
 static void feeder(void *arg) {
     (void)arg;
     CPU *R = NULL;
@@ -133,6 +147,7 @@ static void feeder(void *arg) {
         LightEvent_WaitTimeout(&snd_go, 10000000);
         if (g_quit) threadExit(0);
         uint32_t need[NCH], fin[NCH]; int nneed = 0, nfin = 0; uint8_t needi[NCH], fini[NCH];
+        static struct { ndspWaveBuf *w; uint32_t gen, n; uint8_t ch; } full[VOICES * NBUF]; int nfull = 0;
         LightLock_Lock(&lk);
         for (int i = 0; i < nch; i++) {
             Chan *c = &ch[i];
@@ -145,21 +160,36 @@ static void feeder(void *arg) {
                 uint32_t n = pull(c, (u8 *)w->data_vaddr, BUFSZ / (uint32_t)c->w.align * (uint32_t)c->w.align);
                 if (n < (uint32_t)c->w.align) continue;
                 if (dump) record(c, w->data_vaddr, n);
-                DSP_FlushDataCache(w->data_vaddr, n);
-                void *data = (void *)w->data_vaddr;
-                memset(w, 0, sizeof *w); w->data_vaddr = data; w->nsamples = n / (uint32_t)c->w.align;
-                ndspChnWaveBufAdd(c->voice, w); busy++;
+                full[nfull].w = w; full[nfull].gen = c->gen; full[nfull].n = n; full[nfull++].ch = (uint8_t)i; busy++;
             }
             if (c->w.stream && !c->last && (!c->seglen[0] || !c->seglen[1])) { needi[nneed] = (uint8_t)i; need[nneed++] = c->gen; }
             if (!busy && !c->eof) st_under++;
             if (c->eof && !busy) { fini[nfin] = (uint8_t)i; fin[nfin++] = c->gen; }
         }
         LightLock_Unlock(&lk);
+        // The flush is a request to a system process on the second core, behind our own worker there. It was made with the lock held, and the
+        // game stood still at every start and stop of a sound: 3 to 4 ms a picture in a battle on the ordinary 3DS (profile of 2026-12-28).
+        // Only this thread writes the buffers, so what was stopped meanwhile is simply not given to the DSP.
+        if (nfull) {
+            for (int k = 0; k < nfull; k++) DSP_FlushDataCache(full[k].w->data_vaddr, full[k].n);
+            LightLock_Lock(&lk);
+            for (int k = 0; k < nfull; k++) {
+                Chan *c = &ch[full[k].ch]; ndspWaveBuf *w = full[k].w; if (c->gen != full[k].gen || c->voice < 0) continue;
+                void *data = (void *)w->data_vaddr;
+                memset(w, 0, sizeof *w); w->data_vaddr = data; w->nsamples = full[k].n / (uint32_t)c->w.align;
+                ndspChnWaveBufAdd(c->voice, w);
+            }
+            LightLock_Unlock(&lk);
+        }
         for (int k = 0; k < nneed; k++) {
             Chan *c = &ch[needi[k]];
             // not from the card while the game waits for this thread: data on its way gets time, as long as the DSP has something to play
             int busy = 0; if (c->voice >= 0) for (int b = 0; b < NBUF; b++) busy += wb[c->voice][b].status == NDSP_WBUF_QUEUED || wb[c->voice][b].status == NDSP_WBUF_PLAYING;
-            if (sound_waits(needi[k], !c->fed) && (busy > 1 || (!c->fed && c->held < 30))) { c->held++; continue; }
+            // (nothing to play is better than the whole game standing still: it stops only this sound, for as long as the card needs)
+#ifdef SLOWTEST
+            extern int slow_old; if (slow_old) { if (sound_waits(needi[k], !c->fed) && (busy > 1 || (!c->fed && c->held < 30))) { c->held++; continue; } } else
+#endif
+            if (sound_waits(needi[k], !c->fed) && c->held < 300) { c->held++; continue; }
             // A block takes 3 ms on an ordinary 3DS, before the game's turn, and several often came together: pictures were late for it. It waits for the
             // game to sleep until its next picture: as long as the DSP has three of its four buffers (0.18 s each) to play, with two of them 0.1 s more
             if (c->fed && !g_idle && (busy > 2 || (busy == 2 && c->put_off < 10) || (c->seglen[0] + c->seglen[1] && c->put_off < 15))) { c->put_off += busy < 3; continue; }
@@ -167,9 +197,9 @@ static void feeder(void *arg) {
             if (!R) R = cpu_new_thread();
             if (c->gen == need[k]) {
                 int s = c->seglen[c->cur] ? c->cur ^ 1 : c->cur;
-                uint64_t t0 = svcGetSystemTick();
-                snd_chan = needi[k]; uint32_t more = guest_call(R, c->w.cb, 3, c->seg[s], c->w.block, c->w.user); snd_chan = -1; c->fed = 1; c->held = 0;
-                st_cb++; { uint64_t d = svcGetSystemTick() - t0; st_time += d; snd_busy += (uint32_t)(d / 268); }
+                extern uint64_t g_aside_t; uint64_t t0 = svcGetSystemTick() - g_aside_t;       // the time on this core
+                snd_chan = needi[k]; uint32_t more = guest_call(R, c->w.cb, 3, c->seg[s], c->w.block, c->w.user); snd_chan = -1; if (!c->fed) { uint32_t d = now_ms() - t_play[c - ch]; if (d > st_long) st_long = d; } c->fed = 1; c->held = 0;
+                st_cb++; { uint64_t d = svcGetSystemTick() - g_aside_t - t0; st_time += d; snd_busy += (uint32_t)(d / 268); }
                 LightLock_Lock(&lk);   // the call may have slept and let the game stop the channel
                 if (c->gen == need[k]) { if (more) c->seglen[s] = c->w.block; else c->last = 1; }
                 LightLock_Unlock(&lk);
@@ -188,13 +218,17 @@ static void feeder(void *arg) {
             gil_unlock();
         }
         static uint32_t t; uint32_t now = now_ms();
+#ifdef BENCH
+        { int on = 0; for (int i = 0; i < nch; i++) on += ch[i].playing && !ch[i].paused; ear_listen(now, on); if (now - t >= 5000) ear_say(); }
+#endif
         if (now - t >= 5000) {
             t = now;
             if (dump) fflush(dump);
             int on = 0; for (int i = 0; i < nch; i++) on += ch[i].playing;
             fprintf(stderr, "[snd] on %d, started %lu, no voice %lu, blocks %lu, empty %lu, decoding %lu ms, music %lu, %lu packed\n", on, (unsigned long)st_play,
                     (unsigned long)st_novoice, (unsigned long)st_cb, (unsigned long)st_under, (unsigned long)(st_time / 268111), (unsigned long)(mp2_time / 268111), (unsigned long)mus_packed); mus_packed = 0; st_time = mp2_time = 0;
-            fprintf(stderr, "[snd] pages read ahead %lu, %lu ms; missed %lu, %lu ms\n", (unsigned long)g_sf[0], (unsigned long)g_sf[2] / 1000, (unsigned long)g_sf[1], (unsigned long)g_sf[3] / 1000); memset(g_sf, 0, sizeof g_sf);
+            fprintf(stderr, "[snd] never heard %lu, longest wait for the first block %lu ms\n", (unsigned long)st_never, (unsigned long)st_long); st_long = 0; extern uint32_t g_unpacked, g_unpack_s; extern uint64_t g_unpack_t; extern uint32_t g_unpack_here, g_late; fprintf(stderr, "[snd] effects unpacked: %lu blocks, %lu samples, %lu ms; on the main core %lu; late %lu\n", (unsigned long)g_unpacked, (unsigned long)g_unpack_s, (unsigned long)(g_unpack_t / 268111), (unsigned long)g_unpack_here, (unsigned long)g_late); g_unpacked = g_unpack_s = g_unpack_here = g_late = 0; g_unpack_t = 0;
+            fprintf(stderr, "[snd] pages read ahead %lu, %lu ms; missed %lu, %lu ms; pages in them %lu\n", (unsigned long)g_sf[0], (unsigned long)g_sf[2] / 1000, (unsigned long)g_sf[1], (unsigned long)g_sf[3] / 1000, (unsigned long)g_sf[4]); memset(g_sf, 0, sizeof g_sf);
         }
     }
 }
@@ -279,7 +313,7 @@ SHIM(QSWaveMixPlayEx, 6) {
         for (int b = 0; b < NBUF; b++) wb[v][b].status = NDSP_WBUF_DONE;
         mix(c);
     } else { st_novoice++; if (!w->stream) c->eof = 1; }   // a sample ends at once, a stream waits silently
-    c->playing = 1; st_play++;
+    c->playing = 1; st_play++; t_play[c - ch] = now_ms();
     LightLock_Unlock(&lk);
     return 0;
 }

@@ -9,17 +9,17 @@ ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CFLAGS := $(ARCH) -std=gnu11 -D__3DS__ -D_GNU_SOURCE -mword-relocations -ffunction-sections -fdata-sections -fno-strict-aliasing -fwrapv -DPOPTB_FLAT -DPOPTB_D3D -DPOPTB_F32 -fno-delete-null-pointer-checks \
   -Iport3ds/shim -I$(SRC)/port3ds -I$(SRC)/runtime -Ibuild3ds $(XFLAGS) -I$(GENDIR) -I$(DKP)/libctru/include
 RT := cpu fpu mp2 menu tgq com k32 fileio user32 misc ddraw d3d dinput dsound
-P3 := main3ds mem3ds plat3ds sound3ds dircache gil3ds gamepatch tristat panel3ds movie3ds gpu3ds drawlist net3ds log3ds pack3ds names3ds files3ds
+P3 := main3ds mem3ds plat3ds sound3ds dircache gil3ds gamepatch tristat panel3ds movie3ds gpu3ds drawlist net3ds log3ds pack3ds names3ds files3ds save3ds power3ds bench3ds leak3ds person person2 move anim draw1
 GEN := $(notdir $(basename $(wildcard $(GENDIR)/*.c)))
 OBJ := $(RT:%=$(OUT)/rt_%.o) $(P3:%=$(OUT)/p_%.o) $(GEN:%=$(OUT)/g_%.o) $(OUT)/tl.o
 $(OUT)/populous.3dsx: $(OUT)/populous.elf
 	$(DKP)/tools/bin/3dsxtool $< $@ --smdh=build3ds/r/cia.smdh $(if $(FX),--romfs=build3ds/romfs)
 $(OUT)/populous.elf: $(OBJ)
-	$(CC) -specs=3dsx.specs $(ARCH) -Wl,--gc-sections -Wl,--wrap=__system_allocateHeaps -Wl,--wrap=FSUSER_OpenFileDirectly -Wl,--wrap=FSUSER_OpenFile -Wl,--wrap=FSFILE_Close -Wl,--wrap=FSUSER_OpenDirectory -Wl,--wrap=FSDIR_Close -Wl,-Map,$(OUT)/populous.map $^ -L$(DKP)/libctru/lib -lcitro2d -lcitro3d -lctru -lm -o $@
+	$(CC) -specs=3dsx.specs $(ARCH) -Wl,--gc-sections -Wl,--wrap=__system_allocateHeaps -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=memalign -Wl,--wrap=realloc -Wl,--wrap=GSPGPU_FlushDataCache -Wl,--wrap=DSP_FlushDataCache -Wl,--wrap=FSUSER_OpenFileDirectly -Wl,--wrap=FSUSER_OpenFile -Wl,--wrap=FSFILE_Close -Wl,--wrap=FSUSER_OpenDirectory -Wl,--wrap=FSDIR_Close -Wl,-Map,$(OUT)/populous.map $^ -L$(DKP)/libctru/lib -lcitro2d -lcitro3d -lctru -lm -o $@
 $(OUT)/tl.o: build3ds/tl.shbin
 	$(DKP)/tools/bin/bin2s -H build3ds/tl_shbin.h $< > $(OUT)/tl.s; $(CC) $(ARCH) -c $(OUT)/tl.s -o $@
-build3ds/tl.shbin: port3ds/tl.v.pica
-	$(DKP)/tools/bin/picasso -o $@ $<
+build3ds/tl.shbin: port3ds/tl.v.pica port3ds/land.v.pica
+	$(DKP)/tools/bin/picasso -o $@ $^
 $(SRC)/stamp: $(wildcard port3ds/*.c port3ds/*.h runtime/*.c runtime/*.h) port3ds/translate.py build3ds/exemap.json | $(OUT)
 	python port3ds/translate.py build3ds/exemap.json $(SRC)/port3ds $(wildcard port3ds/*.h) $(P3:%=port3ds/%.c)
 	python port3ds/translate.py build3ds/exemap.json $(SRC)/runtime $(wildcard runtime/*.h) $(RT:%=runtime/%.c)

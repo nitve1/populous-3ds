@@ -276,6 +276,9 @@ COMFN(s_GetSurfaceDesc, 1) { Surf *s = S(THIS); fill_desc(ARG(1), s, s->mem); re
 COMFN(s_GetPixelFormat, 1) { fill_pixfmt(ARG(1), S(THIS)); return 0; }
 COMFN(s_Lock, 4) {
     Surf *s = S(THIS);
+#ifdef __3DS__
+    { void gpu_pix_ready(void); if (s->fixed) gpu_pix_ready(); }      // the second core may still take the last but one picture's from there
+#endif
     if (rt_verbose > 1) LOG("Lock %x %dx%d primary=%d", THIS, s->w, s->h, s->primary);
     uint32_t rc = ARG(1), d = ARG(2);
     uint32_t lp = s->mem;

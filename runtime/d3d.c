@@ -175,6 +175,10 @@ static void upload_texture(Surf *s) {
     int f = s->bpp != 16 ? -1 : s->mask[1] == 0x07e0 ? TEX_565 : s->mask[1] == 0x03e0 ? TEX_1555 : s->mask[1] == 0x00f0 ? TEX_4444 : -1;
     static int said; if (f < 0) { if (!said++) fprintf(stderr, "[gpu] texture of %d bits, mask %lx\n", s->bpp, (unsigned long)s->mask[1]); return; }
     s->gtex = gpu_tex(s->gtex, s->w, s->h, f, (const uint16_t *)PTR(s->mem), s->pitch);
+#ifdef SORTLOG
+    if (!s->gtex) { static int said; if (said++ < 6) fprintf(stderr, "[sort] nothing came of a texture %d x %d, kind %d, on the second core %d\n", s->w, s->h, f, gpu_on_worker()); }
+#endif
+    if (!s->gtex) s->tex_gen = s->gen - 1;      // no memory just now (a level is being read): it was white for good then, so again with the next picture
 }
 #else
 static void upload_texture(Surf *s) {
@@ -287,21 +291,47 @@ static void list_state(uint32_t *rs, uint32_t f, uint32_t tex) {
 static uint32_t last_f = ~0u; static void d3d_batch_reset(void) { last_f = ~0u; }
 int gpu_retex(void *t);
 // A tile of the landscape: its texture's place in the common sheets. -1: it stays a texture of its own
+int gpu_cell_known(void *cell, void *owner);
+int d3d_cell_known(uint32_t tex) { uint32_t h = tex ? rd32(tex + 0x40) : 0; Surf *s = h ? com_native(h) : NULL; return s && s->mem && s->cell_gen == s->gen && gpu_cell_known(s->cell, s); }      // d3d_cell would change nothing
 int d3d_cell(uint32_t tex, float *uv) {
     uint32_t h = tex ? rd32(tex + 0x40) : 0; Surf *s = h ? com_native(h) : NULL; if (!s || !s->mem) return -1;
     int f = s->bpp != 16 ? -1 : s->mask[1] == 0x07e0 ? TEX_565 : s->mask[1] == 0x03e0 ? TEX_1555 : s->mask[1] == 0x00f0 ? TEX_4444 : -1; if (f < 0) return -1;
     int n = gpu_cell(&s->cell, s, s->cell_gen != s->gen, s->w, s->h, f, (const uint16_t *)PTR(s->mem), s->pitch, uv); if (n >= 0) s->cell_gen = s->gen; return n;
 }
 void d3d_batch_sheet(uint32_t f, int n) { list_state(list_rs, f, 0); list_rs[27] = 0; list_rs[14] = 1; GpuState st; state_of(&st, GPU_TRIANGLES, list_rs); d3d_batch_reset(); gpu_sheet(n, &st); }
+// translucent 2: a picture with holes, no half tones: blended for its edges, but it writes its depth, so the order does not matter
 void d3d_batch(uint32_t f, uint32_t tex, int translucent) {
-    uint32_t k = f << 1 | (uint32_t)translucent;
+    uint32_t k = f << 2 | (uint32_t)translucent;
     if (k == last_f && tex) { uint32_t h = rd32(tex + 0x40); Surf *s = h ? com_native(h) : NULL; if (s && s->tex_gen == s->gen && gpu_retex(s->gtex)) { list_rs[1] = h; return; } }
     last_f = k;
-    list_state(list_rs, f, tex); list_rs[27] = (uint32_t)translucent; list_rs[14] = !translucent;
-    GpuState st; state_of(&st, GPU_TRIANGLES, list_rs); gpu_batch(&st);
+    list_state(list_rs, f, tex); list_rs[27] = translucent != 0; list_rs[14] = translucent != 1; uint32_t func = list_rs[25];
+    if (translucent == 2) { if (!list_rs[15]) list_rs[24] = 0x50; list_rs[15] = 1; list_rs[25] = 5; }
+    GpuState st; state_of(&st, GPU_TRIANGLES, list_rs); gpu_batch(&st); list_rs[25] = func;
 }
 void d3d_forget(uint32_t surf) { if (dev && dev->rs[1] == surf) dev->rs[1] = 0; if (list_rs[1] == surf) list_rs[1] = 0; }
+void d3d_list_begin2(void) { last_f = ~0u; }
+static uint32_t list_kept[2][256];      // the states of a list that waits for the second core while it still draws the one before
+void d3d_list_keep(int k) { memcpy(list_kept[k], dev->rs, sizeof list_rs); list_state(dev->rs, 0, 0); dev->rs[27] = dev->rs[14] = 0; }
+void d3d_list_use(int k) { last_f = ~0u; memcpy(list_rs, list_kept[k], sizeof list_rs); }
 void d3d_list_begin(void) { last_f = ~0u; memcpy(list_rs, dev->rs, sizeof list_rs); list_state(dev->rs, 0, 0); dev->rs[27] = dev->rs[14] = 0; }
+// A texture's memory for the hand-written loops: what Lock and Unlock come to, without the way there. 0: not one of 16 bits
+uint8_t *d3d_pixels(uint32_t surf, int *pitch, int *w, int *h, uint32_t *alpha) {
+    Surf *s = surf ? com_native(surf) : NULL; if (!s || !s->mem || s->bpp != 16 || s->primary || s->fixed || !(s->caps & 0x1000)) return NULL;
+    *pitch = s->pitch; *w = s->w; *h = s->h; *alpha = s->mask[3]; s->gen++; return (uint8_t *)PTR(s->mem);
+}
+#ifdef ATLASLOG
+void d3d_alpha_of(uint32_t tex, uint32_t *o) {     // none, a little, half, a lot, all; the size; the mask
+    uint32_t h = rd32(tex + 0x40); Surf *s = h ? com_native(h) : NULL; memset(o, 0, 32); if (!s || s->bpp != 16) return; uint32_t m = s->mask[3]; o[5] = (uint32_t)s->w; o[6] = m; if (!m) return;
+    for (int y = 0; y < s->h; y++) for (int x = 0; x < s->w; x++) { uint32_t v = *(uint16_t *)PTR(s->mem + y * s->pitch + 2 * x) & m, a = v * 15 / m; o[!a ? 0 : a < 6 ? 1 : a < 11 ? 2 : a < 15 ? 3 : 4]++; }
+}
+#endif
+#if defined(BENCH) || defined(SORTLOG)
+int d3d_fresh(uint32_t tex) {
+    uint32_t h = rd32(tex + 0x40); Surf *s = h ? com_native(h) : NULL; int ok = s && s->tex_gen == s->gen && s->gtex; static int said;
+    if (!ok && said++ < 12) fprintf(stderr, "[sort] texture %lx not ready: surface %lx, %d x %d, change %lu, made of %lu, memory %lx, GPU %p\n", (unsigned long)tex, (unsigned long)h, s ? s->w : 0, s ? s->h : 0, s ? (unsigned long)s->gen : 0, s ? (unsigned long)s->tex_gen : 0, s ? (unsigned long)s->mem : 0, s ? (void *)s->gtex : NULL);
+    return ok;
+}
+#endif
 void d3d_touch(uint32_t tex) { uint32_t h = rd32(tex + 0x40); Surf *s = h ? com_native(h) : NULL; if (s && s->tex_gen != s->gen) upload_texture(s); }
 #endif
 COMFN(dev_DrawPrimitive, 5) { draw(ARG(1), ARG(2), ARG(3), ARG(4), 0, 0); return 0; }
@@ -358,6 +388,11 @@ COMFN(vp_Clear, 3) {
 }
 COMFN(vp_Initialize, 1) { return 0; }
 
+// Every landscape makes a thousand materials and lets them go again: they were never given back, 80 KB with each level or saved game
+static void mat_release(CPU *R) {
+    uint32_t o = ARG(0), c = rd32(o + 4); if (c == 1) { wr32(o + 4, 0); com_bury(o); c = 0; } else { if (c) c--; wr32(o + 4, c); }
+    R->eax = c; R->esp += 8;
+}
 COMFN(mat_SetMaterial, 1) { Material *m = com_native(THIS); memcpy(m->diffuse, PTR(ARG(1) + 4), 16); return 0; }
 COMFN(mat_GetHandle, 2) { wr32(ARG(2), THIS); return 0; }
 
@@ -416,7 +451,7 @@ static void build_vtables(void) {
     native_fn texf[6] = {d3d_QueryInterface, com_addref, tex_release, tex_GetHandle, tex_PaletteChanged, tex_Load};
     vt_tex = com_vtbl("IDirect3DTexture2", texm, 6, texf);
     static const char *matm[] = {"QueryInterface", "AddRef", "Release", "SetMaterial", "GetMaterial", "GetHandle"};
-    native_fn matf[6] = {d3d_QueryInterface, com_addref, com_release, mat_SetMaterial, NULL, mat_GetHandle};
+    native_fn matf[6] = {d3d_QueryInterface, com_addref, mat_release, mat_SetMaterial, NULL, mat_GetHandle};
     vt_mat = com_vtbl("IDirect3DMaterial2", matm, 6, matf);
 }
 

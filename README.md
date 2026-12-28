@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.2-4c7a5e" alt="version: 0.2">
+  <img src="https://img.shields.io/badge/version-0.2.9-4c7a5e" alt="version: 0.2.9">
   <img src="https://img.shields.io/badge/runs%20on-Old%20%2B%20New%203DS-4a7f96" alt="runs on: Old + New 3DS">
   <img src="https://img.shields.io/badge/code-MIT-6b7280" alt="code: MIT">
 </p>
@@ -20,7 +20,7 @@
   <img src="docs/img/header.webp" width="100%" alt="Populous: The Beginning on a Nintendo 3DS">
 </p>
 
-Populous: The Beginning from 1998, running on the original 3DS and the New 3DS. The whole campaign is playable, with the map and spells on the touch screen. It runs directly on the console, with no emulator in between.
+Populous: The Beginning from 1998, running on the original 3DS and the New 3DS. The campaign is playable, with the map and spells on the touch screen. It runs directly on the console, with no emulator in between.
 
 <p align="center">
   <img src="docs/img/siege.gif" width="32%" alt="A village under attack">
@@ -34,6 +34,8 @@ You need to own the game on PC. The [GOG](https://www.gog.com/en/game/populous_t
 
 You need a 3DS with custom firmware. If yours doesn't have it yet, start with [3ds.hacks.guide](https://3ds.hacks.guide/). It also installs FBI, which you'll use in step 5.
 
+On the PC, the program needs [devkitPro](https://devkitpro.org), a free set of tools for making 3DS programs. It turns your copy of the game into a 3DS version right on your computer. If you don't have devkitPro, the program starts its installer for you.
+
 1. Install Populous from GOG or Steam.
 2. Turn the console off and put its SD card into your PC. You need about 600 MB free on it.
 3. Download **[Populous3DS.exe](https://github.com/nitve1/populous-3ds/releases/latest/download/Populous3DS.exe)** and open it. Windows may warn you about an unknown publisher, since the file isn't signed. Click *More info*, then *Run anyway*.
@@ -46,9 +48,9 @@ You need a 3DS with custom firmware. If yours doesn't have it yet, start with [3
 
 The game is now on your HOME menu, wrapped as a present.
 
-The first time, you'll probably also see the installer for [devkitPro](https://devkitpro.org), the free tools used to make 3DS programs. Click *Next* until it finishes and don't change anything. It's a big download. After that, making the game takes a few minutes.
+When the devkitPro installer opens, click *Next* until it finishes and don't change anything. It's a big download, but you only need it once. After that, making the game takes a few minutes.
 
-No card reader at hand? Skip step 2. The program always leaves a folder called `Populous 3DS` on your desktop. Copy the two folders inside it, `3ds` and `cias`, to the card whenever you can.
+No card reader at hand? Skip step 2. The program always leaves a folder called `Populous 3DS` on your desktop. Copy the two folders inside it, `3ds` and `cias`, to the main folder of the card whenever you can.
 
 ### If there's no sound
 
@@ -60,11 +62,17 @@ The 3DS needs one extra file before homebrew can play sound. You only have to do
 
 ## What to expect
 
-I've played it on both the original 3DS and the New 3DS. Missions run at 24 frames per second, the same as on PC. Big battles are harder on the original 3DS: it drops to around 18, sometimes lower.
+Missions run at 24 frames per second, the same as on PC. Since 0.2.9 that includes big battles on the original 3DS: in my test battle it averages 24.0 fps, and 23.7 in the slowest five seconds. The same battle used to run at 12.6. The [changelog](CHANGELOG.md) has the rest of the numbers and what hasn't been tested yet.
+
+It runs on the New 3DS too, but the last version played there was 0.2.7.
 
 The campaign, tutorial, saves, cutscenes, music and sound effects are all there. Multiplayer and the Undiscovered Worlds expansion are not.
 
-The 3D slider works, but so far I've only checked 3D in an emulator. If the game slows down, turn the slider off. I haven't tried a 2DS.
+The game saves to slot 8 every 3 minutes. You can turn that off under SETTINGS on the bottom screen, which also has the battery options.
+
+Loading after a finished level is still slow on the original 3DS and can take more than half a minute.
+
+3D follows the slider, but it has only been checked in an emulator so far. If the game slows down, turn the slider off. I haven't tried a 2DS.
 
 <p align="center">
   <img src="docs/img/mission.png" width="32%" alt="A mission">
@@ -118,8 +126,14 @@ This port is based on [OpenPopTB-MacOS](https://github.com/iagodemacedo/OpenPopT
 
 It also relies on [devkitPro](https://devkitpro.org), libctru, citro3d, [Luma3DS](https://github.com/LumaTeam/Luma3DS), [Azahar](https://github.com/azahar-emu/azahar), [makerom](https://github.com/3DSGuy/Project_CTR) and [bannertool](https://github.com/carstene1ns/3ds-bannertool). The console photos on the controls page and at the top of this page are from Wikimedia Commons (3DS by Evan-Amos, public domain; New 3DS, CC0).
 
+## Open source
+
+The port is open source. All of its code is here, including the recompiler, the Windows program and the build script, under the [MIT license](LICENSE). You can read it, change it and use it in your own projects. You can also build `Populous3DS.exe` yourself with `python tool/make.py`.
+
+The game isn't open source. That's why the build needs your own copy.
+
 ## Legal
 
-Populous: The Beginning is © 1998 Electronic Arts / Bullfrog Productions. This is a fan project and has nothing to do with EA, Bullfrog, GOG, Valve or Nintendo. This repository contains no game code or data, only screenshots and the artwork in the picture at the top. The files you make do contain the game, so please don't share them.
+Populous: The Beginning is © 1998 Electronic Arts / Bullfrog Productions. This is a fan project and has nothing to do with EA, Bullfrog, GOG, Valve or Nintendo. This repository contains none of the game's files, only screenshots and the artwork in the picture at the top. The files you make do contain the game, so please don't share them.
 
-The code here is under the [MIT license](LICENSE), which doesn't cover the game or anything made from it.
+The MIT license covers only the code in this repository. It doesn't cover Populous: The Beginning or the files made from it, such as the translated code and the `.cia`.

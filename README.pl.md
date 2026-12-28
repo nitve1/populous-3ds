@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/wersja-0.2-4c7a5e" alt="wersja: 0.2">
+  <img src="https://img.shields.io/badge/wersja-0.2.9-4c7a5e" alt="wersja: 0.2.9">
   <img src="https://img.shields.io/badge/dzia%C5%82a%20na-Old%20%2B%20New%203DS-4a7f96" alt="działa na: Old + New 3DS">
   <img src="https://img.shields.io/badge/kod-MIT-6b7280" alt="kod: MIT">
 </p>
@@ -20,7 +20,7 @@
   <img src="docs/img/header.webp" width="100%" alt="Populous: The Beginning na Nintendo 3DS">
 </p>
 
-Populous: The Beginning z 1998 roku na zwykłym 3DS-ie i New 3DS-ie. Da się przejść całą kampanię, a mapa i zaklęcia są na dolnym, dotykowym ekranie. Gra działa bezpośrednio na konsoli, bez emulatora.
+Populous: The Beginning z 1998 roku na zwykłym 3DS-ie i New 3DS-ie. Możesz grać w kampanię, a mapa i zaklęcia są na dolnym, dotykowym ekranie. Gra działa bezpośrednio na konsoli, bez emulatora.
 
 <p align="center">
   <img src="docs/img/siege.gif" width="32%" alt="Atak na wioskę">
@@ -34,6 +34,8 @@ Musisz mieć tę grę na PC. Może być z [GOG-a](https://www.gog.com/en/game/po
 
 Potrzebny jest 3DS z custom firmware. Jeśli jeszcze go nie masz, zacznij od poradnika [3ds.hacks.guide](https://3ds.hacks.guide/). Przy okazji zainstalujesz FBI, które przyda się w punkcie 5.
 
+Na komputerze potrzebny jest też [devkitPro](https://devkitpro.org), czyli darmowe narzędzia do robienia programów na 3DS-a. To dzięki nim twoja kopia gry zamieni się w wersję na 3DS-a. Jeśli ich nie masz, program sam uruchomi instalator.
+
 1. Zainstaluj Populousa z GOG-a albo Steama.
 2. Wyłącz konsolę i włóż jej kartę SD do komputera. Musi być na niej około 600 MB wolnego miejsca.
 3. Pobierz **[Populous3DS.exe](https://github.com/nitve1/populous-3ds/releases/latest/download/Populous3DS.exe)** i go otwórz. Windows może ostrzec przed nieznanym wydawcą, bo plik nie jest podpisany. Kliknij *Więcej informacji*, a potem *Uruchom mimo to*.
@@ -46,9 +48,9 @@ Potrzebny jest 3DS z custom firmware. Jeśli jeszcze go nie masz, zacznij od por
 
 Gra czeka w menu HOME, zapakowana jak prezent.
 
-Za pierwszym razem pewnie wyskoczy jeszcze instalator [devkitPro](https://devkitpro.org), czyli darmowych narzędzi do robienia programów na 3DS-a. Klikaj *Next* do samego końca i niczego nie zmieniaj. Pobiera się tego sporo. Potem samo przygotowanie gry trwa kilka minut.
+Gdy otworzy się instalator devkitPro, klikaj *Next* do samego końca i niczego nie zmieniaj. Pobiera się tego sporo, ale wystarczy raz. Potem samo przygotowanie gry trwa kilka minut.
 
-Nie masz pod ręką czytnika kart? Pomiń punkt 2. Program i tak zostawi na pulpicie folder `Populous 3DS`. Są w nim dwa foldery, `3ds` i `cias`. Skopiuj je na kartę, kiedy będzie okazja.
+Nie masz pod ręką czytnika kart? Pomiń punkt 2. Program i tak zostawi na pulpicie folder `Populous 3DS`. Są w nim dwa foldery, `3ds` i `cias`. Skopiuj je do głównego folderu karty, kiedy będzie okazja.
 
 ### Jeśli nie ma dźwięku
 
@@ -60,11 +62,17 @@ Programy spoza sklepu Nintendo potrzebują na 3DS-ie jednego dodatkowego pliku, 
 
 ## Czego się spodziewać
 
-Gra jest sprawdzona na zwykłym 3DS-ie i na New 3DS-ie. W misjach trzyma 24 klatki na sekundę, tak jak na PC. Przy dużych bitwach zwykły 3DS zwalnia do około 18, a czasem bardziej.
+W misjach gra trzyma 24 klatki na sekundę, tak jak na PC. Od wersji 0.2.9 także w dużych bitwach na zwykłym 3DS-ie: w bitwie testowej średnia to 24,0, a w najwolniejszych pięciu sekundach 23,7. Wcześniej ta sama bitwa szła w 12,6 klatki. Reszta liczb i lista rzeczy jeszcze niesprawdzonych jest w [opisie zmian](CHANGELOG.md) (po angielsku).
+
+Na New 3DS-ie gra też działa, ale ostatnia sprawdzona tam wersja to 0.2.7.
 
 Działa kampania, samouczek, zapisy, filmy, muzyka i dźwięki. Nie ma gry przez sieć ani dodatku Undiscovered Worlds.
 
-Suwak 3D działa, ale na razie sprawdzony jest tylko w emulatorze. Jeśli gra zwolni, wyłącz 3D suwakiem. Na 2DS-ie nikt jeszcze nie próbował.
+Gra sama zapisuje się na miejscu 8 co 3 minuty. Możesz to wyłączyć w USTAWIENIACH na dolnym ekranie. Są tam też opcje oszczędzania baterii.
+
+Na zwykłym 3DS-ie ładowanie po skończonym poziomie nadal trwa długo, czasem ponad pół minuty.
+
+3D włącza się suwakiem, ale na razie było sprawdzane tylko w emulatorze. Jeśli gra zwolni, wyłącz 3D suwakiem. Na 2DS-ie nikt jeszcze nie próbował.
 
 <p align="center">
   <img src="docs/img/mission.png" width="32%" alt="Misja">
@@ -114,12 +122,18 @@ Program tłumaczy `D3DPopTB.exe` z kodu maszynowego x86 na C i kompiluje wynik n
 
 ## Podziękowania
 
-Ten port bazuje na projekcie [OpenPopTB-MacOS](https://github.com/iagodemacedo/OpenPopTB-MacOS), którego autorami są iagodemacedo i współtwórcy. Stamtąd pochodzi rekompilator i warstwa Windowsa.
+Ten port bazuje na projekcie [OpenPopTB-MacOS](https://github.com/iagodemacedo/OpenPopTB-MacOS), którego autorami są iagodemacedo i współtwórcy. Stamtąd pochodzi rekompilator i kod, który zastępuje grze Windowsa.
 
 Bardzo pomogły też [devkitPro](https://devkitpro.org), libctru, citro3d, [Luma3DS](https://github.com/LumaTeam/Luma3DS), [Azahar](https://github.com/azahar-emu/azahar), [makerom](https://github.com/3DSGuy/Project_CTR) i [bannertool](https://github.com/carstene1ns/3ds-bannertool). Zdjęcia konsol na stronie ze sterowaniem i na górze tej strony są z Wikimedia Commons (3DS: Evan-Amos, domena publiczna; New 3DS: CC0).
 
+## Otwarty kod
+
+Port ma otwarty kod. Jest tu cały, razem z rekompilatorem, programem na Windowsa i skryptem budującym, na [licencji MIT](LICENSE). Możesz go czytać, zmieniać i używać we własnych projektach. `Populous3DS.exe` też zbudujesz samodzielnie: `python tool/make.py`.
+
+Sama gra nie ma otwartego kodu. Dlatego do budowania potrzebna jest twoja kopia.
+
 ## Prawa
 
-Populous: The Beginning © 1998 Electronic Arts / Bullfrog Productions. To projekt fanowski, który nie ma nic wspólnego z EA, Bullfrogiem, GOG-iem, Valve ani Nintendo. W repozytorium nie ma kodu ani danych gry, są tylko zrzuty ekranu i grafika z obrazka na górze. W plikach, które zrobisz, gra już jest, więc nikomu ich nie wysyłaj.
+Populous: The Beginning © 1998 Electronic Arts / Bullfrog Productions. To projekt fanowski, który nie ma nic wspólnego z EA, Bullfrogiem, GOG-iem, Valve ani Nintendo. W repozytorium nie ma żadnych plików gry, są tylko zrzuty ekranu i grafika z obrazka na górze. W plikach, które zrobisz, gra już jest, więc nikomu ich nie wysyłaj.
 
-Kod jest na [licencji MIT](LICENSE). Nie obejmuje ona gry ani niczego, co z niej powstało.
+Licencja MIT dotyczy tylko kodu z tego repozytorium. Nie obejmuje gry ani plików, które z niej powstają, czyli przetłumaczonego kodu i pliku `.cia`.

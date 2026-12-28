@@ -33,6 +33,9 @@ void handle_close(uint32_t h) {
     Handle *x = handle_get(h);
     if (!x) return;
     if (x->type == H_FILE && x->fd >= 0) close(x->fd);
+#ifdef __3DS__
+    if (x->type == H_FILE && x->wr) { x->wr = 0; uint8_t *b = x->mem ? x->mem : calloc(1, 1); x->mem = NULL; if (b) save_later(x->path, b, x->len); }
+#endif
     free(x->path); free(x->mem); x->mem = NULL;
     if (x->type == H_THREAD && !x->done) return;   // thread still alive: keep it
     x->type = H_NONE;

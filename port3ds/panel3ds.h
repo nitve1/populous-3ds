@@ -34,6 +34,10 @@ int panel_space(void);            // the map is over and the game waits for the 
 void panel_go_on(void);
 int panel_plan(void);             // a building is being placed
 void panel_clicked(void);         // the left button was let go
+int panel_order_mods(void);       // the keys to hold with the next click
+int panel_order_goes_on(void);    // the keys stay down for the second point
+void panel_turn(int d);           // the camera, 2048 for a full circle
+int panel_order_off(void);        // was there an order? Not any more
 // given by the platform
 void panel_mods(int m);           // hold Shift (1), Ctrl (2), Alt (4)
 uint32_t guest(uint32_t fn, int n, ...);

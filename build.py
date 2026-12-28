@@ -10,7 +10,7 @@ import argparse, concurrent.futures as cf, glob, hashlib, io, os, re, shutil, st
 
 ROOT = os.path.dirname(os.path.abspath(__file__)); os.chdir(ROOT)
 B, OUT, GEN, PY = 'build3ds', 'build3ds/d', 'gen3ds_d', os.path.join(ROOT, 'build3ds', 'py')
-VERSION, VERSION_NUMBER = '0.2', '1073'
+VERSION, VERSION_NUMBER = '0.2.9', '1085'
 # the files the addresses in this repository belong to
 KNOWN = {'D3DPopTB.exe': '815ba8a550f571c38b602cf3386f65aab942667a4a2d9c7096b3660deac2eacd',
          'popTB.exe': 'a46e7c6fa04e13f6cd5accebe32bb5f543f1cd0808bb96b0040f59763251109e'}
@@ -146,7 +146,7 @@ def compile_all(dkp, jobs):
     for d, files in (('port3ds', glob.glob('port3ds/*.h') + [f'port3ds/{n}.c' for n in p3]), ('runtime', glob.glob('runtime/*.h') + [f'runtime/{n}.c' for n in rt])):
         os.makedirs(f'{src}/{d}', exist_ok=True); run([sys.executable, 'port3ds/translate.py', f'{B}/exemap.json', f'{src}/{d}', *files])
     cc = f'{dkp}/devkitARM/bin/arm-none-eabi-gcc'
-    run([f'{dkp}/tools/bin/picasso', '-o', f'{B}/tl.shbin', 'port3ds/tl.v.pica'])
+    run([f'{dkp}/tools/bin/picasso', '-o', f'{B}/tl.shbin', 'port3ds/tl.v.pica', 'port3ds/land.v.pica'])
     open(f'{OUT}/tl.s', 'w').write(run([f'{dkp}/tools/bin/bin2s', '-H', f'{B}/tl_shbin.h', f'{B}/tl.shbin'])); run([cc, *arch, '-c', f'{OUT}/tl.s', '-o', f'{OUT}/tl.o'])
     flags = [f for f in re.search(r'^CFLAGS := (.*?)[^\\]\n(?=\w)', mk, re.M | re.S)[0][10:].replace('\\\n', ' ').split() if f[:2] != '-I' and '$(' not in f]
     flags = [*arch, *flags, '-Iport3ds/shim', f'-I{src}/port3ds', f'-I{src}/runtime', f'-I{B}', f'-I{GEN}', f'-I{dkp}/libctru/include', '-O2', '-w', '-c']

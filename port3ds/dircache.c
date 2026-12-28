@@ -24,7 +24,10 @@ static int cmp(const void *a, const void *b) { uint32_t x = ((const Ent *)a)->h,
 void dircache_drop(void) { for (int i = 0; i < 16; i++) { free(dirs[i].h); dirs[i].h = NULL; dirs[i].path[0] = 0; } }
 
 // 0: certainly absent, 1: size (~0: a directory) is known, 2: ask the card
+int save_size(const char *p, uint32_t *n); extern volatile int g_save_stale;      // save3ds.c: written, but not yet on the card
 int dircache_find(const char *path, uint32_t *size) {
+    if (g_save_stale) { g_save_stale = 0; for (int i = 0; i < 16; i++) { size_t l = strlen(dirs[i].path); if (l > 5 && !strcasecmp(dirs[i].path + l - 5, "/save")) { free(dirs[i].h); dirs[i].h = NULL; dirs[i].path[0] = 0; } } }
+    if (save_size(path, size)) return 1;
     const char *sl = strrchr(path, '/');
     if (!sl || sl == path || !sl[1] || sl - path >= 255) return 2;
     size_t dl = (size_t)(sl - path);

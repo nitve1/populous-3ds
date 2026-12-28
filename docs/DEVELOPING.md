@@ -44,7 +44,7 @@ The result goes to `SD/`. `build.py` reads the lists of files, flags and hooks f
 
 - Addresses in our sources are those of `popTB.exe`; `translate.py` turns `DA(x)` and others into those of `D3DPopTB.exe` with a map made by `exemap.py`.
 - `POPTB_NATIVE=addr=name,...` replaces a function of the game by C of our own, `POPTB_AT` puts a hook in the middle of one.
-- Don't trust an emulator for speed: it doesn't model caches, the slow SD card or the other programs on the second core. On a console every file opened costs about 90 ms, no more than 15 may be open at once, and each cache flush is a request to another process.
+- Don't trust an emulator for speed: it doesn't model caches, the slow SD card or the other programs on the second core. On a console every file opened costs about 90 ms, no more than 15 may be open at once, and libctru's cache flushes are requests to another process (12 ms a picture). `mem3ds.c` sends them straight to the kernel, which needs call 84 in `cia/populous.rsf`.
 - `MaxCpu` in `cia/populous.rsf` must stay `0xD9`. With 0 the second core is given out in slices of 25 ms and the picture takes 2.5 times as long.
 - 3D moves each point by its distance, taken from the game's own depth lists. The `z` of a vertex is only its place in the drawing order.
 
@@ -60,5 +60,7 @@ Put files into `/3ds/populous/` on the card:
 | `verbose.txt` | log of the calls |
 
 `log.txt` has the frame rates, `frames.bin` the time of every single picture (`port3ds/frames.py`).
+
+To measure speed, build with `XFLAGS="-DPROF -DBENCH -DBENCH_RUN=40"` and put a saved game as `SAVGAM08.HDR` and `SAVGAM08.L00` into `build3ds/crowd`. Then `BENCH=1 LIGHT=1 TRIAL=Profil ID=0xF90C2 port3ds/cia/make.sh OUTDIR` makes a separate title that loads the save, plays it and quits. `profil.txt` on the card has the results (`bench3ds.c`). `LIGHT` leaves out the sounds, so the normal version must have been started on that console before.
 
 Never commit `gen*/`, `build3ds/`, `SD/` or anything else made from the game. `.gitignore` knows them.

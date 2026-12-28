@@ -78,6 +78,9 @@ const char *path_map(const char *w, char *out, size_t n) {
         *d++ = *s++;
     }
     *d = 0;
+#ifdef BENCH      // the test version has saved games of its own
+    { size_t r = strlen(g_root); if (!strncasecmp(buf + r, "/SAVE", 5) && (buf[r + 5] == '/' || !buf[r + 5])) { char rest_[900]; snprintf(rest_, sizeof rest_, "%s", buf + r + 5); snprintf(buf + r, sizeof buf - r, "/BENCH%s", rest_); } }
+#endif
     ci_resolve(buf);
     snprintf(out, n, "%s", buf);
     return out;
@@ -138,6 +141,14 @@ SHIM(CreateFileA, 7) {
     case 4: fl |= O_CREAT; break;            // OPEN_ALWAYS
     case 5: fl |= O_TRUNC; break;            // TRUNCATE_EXISTING
     }
+#ifdef __3DS__
+    if (save_is(p)) {      // a saved game: into memory, the card gets it when the game goes on
+        uint32_t len = 0; uint8_t *m = NULL;
+        if ((fl & O_TRUNC) && (fl & O_CREAT)) { uint32_t h = handle_new(H_FILE); Handle *x = handle_get(h); x->fd = -1; x->mem = NULL; x->len = x->pos = 0; x->wr = 1; x->path = strdup(p); set_last_error(R, 0); return h; }
+        if (fl == O_RDONLY && (m = save_get(p, &len))) { uint32_t h = handle_new(H_FILE); Handle *x = handle_get(h); x->fd = -1; x->mem = m; x->len = len; x->pos = 0; x->path = strdup(p); set_last_error(R, 0); return h; }
+        if (fl != O_RDONLY) { fprintf(stderr, "[save] %s opened with %x\n", p, fl); save_wait(); }
+    }
+#endif
     if (fl & O_CREAT) dircache_drop();
     int fd = -1;
     errno = ENOENT;
@@ -204,6 +215,13 @@ SHIM(WriteFile, 5) {
     uint32_t h = ARG(0), buf = ARG(1), n = ARG(2), pw = ARG(3);
     if (h >= 0xf000) { fwrite(PTR(buf), 1, n, stderr); if (pw) wr32(pw, n); return 1; }
     Handle *x = handle_get(h);
+#ifdef __3DS__
+    if (x && x->wr) {
+        uint32_t end = x->pos + n;
+        if (end > x->len) { uint8_t *m = realloc(x->mem, end); if (!m) { save_wait(); m = realloc(x->mem, end); } if (!m) { fprintf(stderr, "[save] no memory for %lu bytes\n", (unsigned long)end); if (pw) wr32(pw, 0); return 0; } if (x->pos > x->len) memset(m + x->len, 0, x->pos - x->len); x->mem = m; x->len = end; }
+        memcpy(x->mem + x->pos, PTR(buf), n); x->pos = end; if (pw) wr32(pw, n); return 1;
+    }
+#endif
     if (!x || x->fd < 0) return 0;
     wrote = 1; uint64_t t0 = mach_absolute_time(); slow(40000 + n / 2); fprintf(stderr, "[write] %lu bytes to %s\n", (unsigned long)n, x->path ? x->path : "?"); ssize_t r = write(x->fd, PTR(buf), n); g_wr[0]++; g_wr[1] += (uint32_t)((mach_absolute_time() - t0) / 1000); g_wr[2] += n;
     if (pw) wr32(pw, r < 0 ? 0 : (uint32_t)r);
@@ -215,7 +233,7 @@ SHIM(SetFilePointer, 4) {
     int64_t off = (int32_t)ARG(1);
     if (ARG(2)) off = (int64_t)(((uint64_t)rd32(ARG(2)) << 32) | ARG(1));
     int wh = ARG(3) == 0 ? SEEK_SET : ARG(3) == 1 ? SEEK_CUR : SEEK_END;
-    if (x->mem) { off += wh == SEEK_SET ? 0 : wh == SEEK_CUR ? x->pos : x->len; if (off < 0) return 0xffffffff; x->pos = (uint32_t)off; if (ARG(2)) wr32(ARG(2), 0); return x->pos; }
+    if (x->mem || x->wr) { off += wh == SEEK_SET ? 0 : wh == SEEK_CUR ? x->pos : x->len; if (off < 0) return 0xffffffff; x->pos = (uint32_t)off; if (ARG(2)) wr32(ARG(2), 0); return x->pos; }
     live(x); g_wr[3]++; off_t r = lseek(x->fd, off, wh);
     if (r < 0) return 0xffffffff;
     if (ARG(2)) wr32(ARG(2), (uint32_t)(r >> 32));
@@ -224,27 +242,44 @@ SHIM(SetFilePointer, 4) {
 SHIM(GetFileSize, 2) {
     Handle *x = handle_get(ARG(0));
     if (!x) return 0xffffffff;
-    if (x->mem) { if (ARG(1)) wr32(ARG(1), 0); return x->len; }
+    if (x->mem || x->wr) { if (ARG(1)) wr32(ARG(1), 0); return x->len; }
     live(x); struct stat st; fstat(x->fd, &st);
     if (ARG(1)) wr32(ARG(1), 0);
     return (uint32_t)st.st_size;
 }
 SHIM(FlushFileBuffers, 1) { return 1; }
+#ifdef __3DS__
+#define SAVED_AT(p) save_wait_for(p)      // only when that very file is still on its way
+#else
+#define SAVED_AT(p) ((void)0)
+#endif
 SHIM(SetEndOfFile, 1) {
     wrote = 1;
     Handle *x = handle_get(ARG(0));
     if (!x) return 0;
+    if (x->wr) { if (x->pos < x->len) x->len = x->pos; return 1; }
     off_t pos = lseek(x->fd, 0, SEEK_CUR);
     return ftruncate(x->fd, pos) == 0;
 }
-SHIM(DeleteFileA, 1) { char p[1024]; path_map(gstr(ARG(0)), p, sizeof p); dircache_drop(); return unlink(p) == 0; }
+SHIM(DeleteFileA, 1) { char p[1024]; path_map(gstr(ARG(0)), p, sizeof p);
+#ifdef __3DS__
+    int auto_keep(const char *p); if (save_is(p) && auto_keep(p)) return 1;      // it is replaced in a moment, and until then the one before stays
+#endif
+    SAVED_AT(p); dircache_drop(); return unlink(p) == 0; }
 SHIM(MoveFileA, 2) {
     char a[1024], b[1024]; path_map(gstr(ARG(0)), a, sizeof a); path_map(gstr(ARG(1)), b, sizeof b);
-    dircache_drop(); return rename(a, b) == 0;
+    SAVED_AT(a); SAVED_AT(b); dircache_drop(); return rename(a, b) == 0;
 }
 SHIM(CopyFileA, 3) {
     char a[1024], b[1024]; path_map(gstr(ARG(0)), a, sizeof a); path_map(gstr(ARG(1)), b, sizeof b);
-    if (ARG(2) && access(b, F_OK) == 0) return 0;
+#ifdef __3DS__
+    // the game writes savgam00 and has it copied to the place chosen: from memory to memory, or the picture stood still for 4 s
+    if (save_is(b)) {
+        extern volatile int g_autosave; uint32_t n = 0; if (ARG(2) && !g_autosave && (save_size(b, &n) || access(b, F_OK) == 0)) return 0;
+        uint8_t *m = save_get(a, &n); if (m) return save_later(b, m, n);
+    }
+#endif
+    SAVED_AT(a); SAVED_AT(b); if (ARG(2) && access(b, F_OK) == 0) return 0;
     FILE *fi = fopen(a, "rb"); if (!fi) return 0;
     dircache_drop();
     FILE *fo = fopen(b, "wb"); if (!fo) { fclose(fi); return 0; }
@@ -346,6 +381,13 @@ static int glob_ci(const char *pat, glob_t *g) {
         g->gl_pathv[g->gl_pathc++] = strdup(full);
     }
     closedir(d);
+#ifdef __3DS__
+    for (int i = 0; i < 8; i++) {      // saved games that are not on the card yet
+        char q[128], *s; if (!save_name(i, q) || !(s = strrchr(q, '/')) || (size_t)(s - q) != strlen(dir) || strncasecmp(q, dir, (size_t)(s - q)) || fnmatch(m2, s + 1, FNM_CASEFOLD)) continue;
+        size_t k = 0; while (k < g->gl_pathc && strcasecmp(g->gl_pathv[k], q)) k++; if (k < g->gl_pathc) continue;
+        if (g->gl_pathc + 1 >= cap) { cap *= 2; g->gl_pathv = realloc(g->gl_pathv, cap * sizeof(char *)); } g->gl_pathv[g->gl_pathc++] = strdup(q);
+    }
+#endif
     return g->gl_pathc ? 0 : 1;
 }
 SHIM(FindFirstFileA, 2) {

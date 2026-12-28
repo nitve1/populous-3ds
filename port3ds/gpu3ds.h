@@ -20,6 +20,14 @@ void gpu_suspend(void);                             // gives the GPU to somebody
 void gpu_report(uint32_t frames);
 void gpu_arena(int half, int used); int gpu_on_worker(void); extern uint32_t gpu_odd[4];
 void gpu_sync(void);                                // waits for the second core: before anything of the GPU is touched
+void gpu_list_done(void);                           // waits until the last list handed over is drawn
 void gpu_picture_done(void);                        // waits until the last picture is put together
+int gpu_post_next(void (*f)(void *), void *arg);    // the same, and the last list may still wait or be drawn
 int gpu_post_list(void (*f)(void *), void *arg);    // draws a list on the second core; 0 = there is none, do it here
 #define KEY16 1                                     // nothing drawn here: the lowest bit, which the game leaves 0
+
+// The landscape made by the GPU itself (land.v.pica): corners of tiles, 16 bytes each, that lie in memory for the whole map
+typedef struct { int16_t x, y, h, middle; uint8_t light, right, down, far_; int16_t u, v; } LandVertex;
+typedef struct { float mx[4], my[4], mz[4], base[4], mid[4], fog[4]; } LandView;      // the rows of land.v.pica
+void *gpu_land_mem(uint32_t bytes); void gpu_land_wet(const void *p, uint32_t n);
+void gpu_land_begin(const LandView *v); void gpu_land_draw(const LandVertex *from, const uint16_t *ix, int n, int shine); void gpu_land_end(void);

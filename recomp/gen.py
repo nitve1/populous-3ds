@@ -204,6 +204,7 @@ class Gen:
                 if li != live_in[a]:
                     live_in[a] = li; changed = True
         self.live_out = live_out
+        labels.update(x[1] for x in AT.values() if x[1])
         self.labels = labels
         self.after_call = [a for a in addrs if rw[a][2] and live_in.get(a + img.insn(a).size)]
         self.live_entry = live_in[f.entry]

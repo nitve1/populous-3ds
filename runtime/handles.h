@@ -25,11 +25,13 @@ typedef struct Handle {
     void *find;             // H_FIND
     uint32_t file;          // H_MAPPING: file handle
     uint8_t *mem; uint32_t len, pos;   // H_FILE that is wholly in memory (port3ds/pack3ds.c); fd is -1
+    int wr;                            // H_FILE that is written into mem, and to the card when it is closed (port3ds/save3ds.c)
     int ro, parked; int64_t at; uint32_t used;   // H_FILE only read: may be closed at the system meanwhile (fileio.c, live)
 } Handle;
 
 #define MAXH 4096
 #ifdef __3DS__
+int save_is(const char *p), save_later(const char *p, uint8_t *b, uint32_t n), save_name(int i, char *o); uint8_t *save_get(const char *p, uint32_t *n); void save_wait(void), save_wait_for(const char *p); int save_size(const char *p, uint32_t *n);
 #define KEEP 3               // files the game only reads that stay open at the system
 void park(int keep), live(Handle *x);
 #else
