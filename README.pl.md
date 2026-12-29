@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/header.webp" width="100%" alt="Populous: The Beginning na Nintendo 3DS">
+  <img src="docs/img/header-pl.webp" width="100%" alt="Populous: The Beginning na Nintendo 3DS">
 </p>
 
 Populous: The Beginning z 1998 roku na zwykłym 3DS-ie i New 3DS-ie. Możesz grać w kampanię, a mapa i zaklęcia są na dolnym, dotykowym ekranie. Gra działa bezpośrednio na konsoli, bez emulatora.

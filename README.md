@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/header.webp" width="100%" alt="Populous: The Beginning on a Nintendo 3DS">
+  <img src="docs/img/header-en.webp" width="100%" alt="Populous: The Beginning on a Nintendo 3DS">
 </p>
 
 Populous: The Beginning from 1998, running on the original 3DS and the New 3DS. The campaign is playable, with the map and spells on the touch screen. It runs directly on the console, with no emulator in between.
